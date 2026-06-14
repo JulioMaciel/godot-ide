@@ -1,0 +1,36 @@
+class_name ThemeProvider
+## Central dark-only palette and Theme builder. Single source of editor colors.
+## Palette is JetBrains Rider (Darcula) inspired; the IDE is exclusively dark mode.
+
+const BG := Color("2b2b2b")        # editor background
+const SURFACE := Color("3c3f41")   # panels, tree, tabs, status bar
+const PANEL := Color("2b2b2b")     # code surface
+const OVERLAY := Color("4e5254")
+const FG := Color("a9b7c6")        # default text
+const FG_DIM := Color("808080")
+const ACCENT := Color("ffc66d")
+
+# Syntax palette
+const KEYWORD := Color("cc7832")   # orange
+const TYPE := Color("56a8f5")      # light blue (class/type names)
+const STRING := Color("6a8759")    # green
+const NUMBER := Color("6cb6ff")    # bright blue (numbers / constants)
+const COMMENT := Color("808080")   # grey
+const FUNCTION := Color("ffc66d")  # gold (methods)
+const MEMBER := Color("d98fd6")    # vivid magenta (fields / enum members)
+const SYMBOL := Color("a9b7c6")
+
+# Editor surfaces
+const SELECTION := Color("214283") # Rider selection blue
+const CURRENT_LINE := Color("323232")
+
+# Diagnostics
+const ERROR := Color("bc3f3c")
+const WARNING := Color("bbb529")
+
+## Builds a minimal dark Theme; per-control colors are applied as overrides where
+## precise control is needed (CodeEdit, status bar). Kept small on purpose.
+static func build_theme(font_size: int) -> Theme:
+	var theme := Theme.new()
+	theme.default_font_size = font_size
+	return theme

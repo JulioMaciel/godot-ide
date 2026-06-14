@@ -1,0 +1,37 @@
+[reset] 2026-06-14T16:17:08
+[trigger] creature.gd line=102 col=27
+[req] line=102 col=27 items=70 sample=[QUALITY, RARITY, DMG, SEASON, DIRECTION, init_ref, reference, unreference]
+[trigger] creature.gd line=102 col=29
+[req] line=102 col=29 items=6 sample=[GE.DIRECTION, NONE, NORTH, SOUTH, WEST, EAST]
+[trigger] creature.gd line=102 col=41
+[req] line=102 col=41 items=70 sample=[QUALITY, RARITY, DMG, SEASON, DIRECTION, init_ref, reference, unreference]
+[trigger] creature.gd line=102 col=42
+[req] line=102 col=42 items=5 sample=[NONE, NORTH, SOUTH, WEST, EAST]
+[trigger] creature.gd line=102 col=44
+[req] line=102 col=44 items=5 sample=[NONE, NORTH, SOUTH, WEST, EAST]
+[trigger] creature.gd line=102 col=48
+[req] line=102 col=48 items=5 sample=[NONE, NORTH, SOUTH, WEST, EAST]
+[trigger] creature.gd line=104 col=1
+[req] line=104 col=1 items=1265 sample=[ACTION, TAG, GENDER, SEXUALITY, MENTAL_STATUS, SPECIES, player_given_name, ui_name]
+[trigger] creature.gd line=104 col=2
+[req] line=104 col=2 items=1265 sample=[ACTION, TAG, GENDER, SEXUALITY, MENTAL_STATUS, SPECIES, player_given_name, ui_name]
+[trigger] creature.gd line=104 col=3
+[req] line=104 col=3 items=1265 sample=[ACTION, TAG, GENDER, SEXUALITY, MENTAL_STATUS, SPECIES, player_given_name, ui_name]
+[trigger] creature.gd line=104 col=4
+[req] line=104 col=4 items=1265 sample=[ACTION, TAG, GENDER, SEXUALITY, MENTAL_STATUS, SPECIES, player_given_name, ui_name]
+[trigger] creature.gd line=104 col=6
+[req] line=104 col=6 items=1265 sample=[ACTION, TAG, GENDER, SEXUALITY, MENTAL_STATUS, SPECIES, player_given_name, ui_name]
+[trigger] creature.gd line=104 col=7
+[req] line=104 col=7 items=1265 sample=[ACTION, TAG, GENDER, SEXUALITY, MENTAL_STATUS, SPECIES, player_given_name, ui_name]
+[trigger] creature.gd line=104 col=8
+[req] line=104 col=8 items=1265 sample=[ACTION, TAG, GENDER, SEXUALITY, MENTAL_STATUS, SPECIES, player_given_name, ui_name]
+[trigger] creature.gd line=104 col=7
+[req] line=104 col=7 items=1265 sample=[ACTION, TAG, GENDER, SEXUALITY, MENTAL_STATUS, SPECIES, player_given_name, ui_name]
+[trigger] creature.gd line=104 col=6
+[req] line=104 col=6 items=1265 sample=[ACTION, TAG, GENDER, SEXUALITY, MENTAL_STATUS, SPECIES, player_given_name, ui_name]
+[trigger] creature.gd line=104 col=6
+[req] line=104 col=6 items=1265 sample=[ACTION, TAG, GENDER, SEXUALITY, MENTAL_STATUS, SPECIES, player_given_name, ui_name]
+[trigger] creature.gd line=104 col=7
+[req] line=104 col=7 items=1265 sample=[ACTION, TAG, GENDER, SEXUALITY, MENTAL_STATUS, SPECIES, player_given_name, ui_name]
+[trigger] creature.gd line=104 col=8
+[req] line=104 col=8 items=1265 sample=[ACTION, TAG, GENDER, SEXUALITY, MENTAL_STATUS, SPECIES, player_given_name, ui_name]
