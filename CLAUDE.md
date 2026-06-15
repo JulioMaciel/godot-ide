@@ -260,9 +260,24 @@ Probed CodeEdit headlessly (create CodeEdit, set text/caret, add options,
   numbers/constants `#6cb6ff`. CodeHighlighter can't semantically detect enum
   *declaration* names (no `.`), so those stay default fg — a known limit.
 
+### Batch (2026-06-14) — semantic colors, enum `=` auto-insert, func parens
+- **Semantic highlighting**: `GdScriptHighlighterFactory.create(doc_text, project_classes)`
+  also colors document enum names + project class names (TYPE/blue), enum VALUES
+  (MEMBER/magenta) and consts (NUMBER) by adding them as keyword colors — fixes the
+  "enum declaration names/values are gray" gap CodeHighlighter can't do itself. Built at
+  `_create_view`, rebuilt in `_save_active` so new symbols color on save.
+- **Enum `=` auto-insert**: on `=` in `var x: <EnumType> =` the controller does NOT show
+  a type-choice popup; `CompletionEngine.enum_assignment_type` detects the enum and
+  `CompletionController._insert_enum_path` inserts ` GE.DIRECTION.` then re-requests → the
+  value popup. The old assignment-popup branch was removed from `complete()`; non-enum `=`
+  falls through to global completion.
+- **Function declaration UX** (`CodeEditorView`): completion is suppressed while typing a
+  func name (`^\s*func\s+\w*$`) or a param name (`...([^):]*$`). A space right after
+  `func name` becomes `name()` with the caret between the parens (`_complete_func_parens`).
+
 **Known limits (next):** method-arg / `:=` inference only covers `Type(...)` and
 `Type.new()` forms; built-in member tables are a curated subset; typed-collection
-element types (`Array[Debuff]` → element) not unwrapped; inner classes and
-enum-value access (`MyEnum.VALUE.`) not handled.
+element types (`Array[Debuff]` → element) not unwrapped; inner classes and native-class
+enum values not handled.
 GOTCHA: after adding a new `class_name` script, run `--editor --quit` once to
 refresh `.godot/global_script_class_cache.cfg`, else game runs fail to find it.

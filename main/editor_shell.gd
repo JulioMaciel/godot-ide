@@ -136,22 +136,6 @@ func _setup_intel() -> void:
 	_engine.set_project(DEFAULT_PROJECT_DIR)
 	_completion = CompletionController.new(_engine)
 	_status_bar.set_intel_ready(true)
-	_verify()
-
-func _verify() -> void:
-	print("[enum-assign] '", _engine.enum_assignment_type("extends Node\nvar x: GE.DIRECTION = ", 1, 99), "' (expect GE.DIRECTION)")
-	print("[non-enum] '", _engine.enum_assignment_type("extends Node\nvar y: int = ", 1, 99), "' (expect empty)")
-	await get_tree().create_timer(0.8).timeout
-	_open_path(DEFAULT_PROJECT_DIR + "/scripts/creature.gd")
-	await get_tree().create_timer(0.4).timeout
-	get_viewport().get_texture().get_image().save_png("C:/Users/User/Documents/Godot/godot-ide/_verify.png")
-	var view := _active_view
-	view.text = "extends Node\nfunc myfunc"
-	view.set_caret_line(1)
-	view.set_caret_column(view.get_line(1).length())
-	view.insert_text_at_caret(" ")
-	await get_tree().process_frame
-	print("[func-paren] line='", view.get_line(1), "' caret=", view.get_caret_column(), " (expect func myfunc() caret=10)")
 
 ## Lets the completion engine read live (unsaved) text from open tabs; "" means
 ## the file is not open, so the engine falls back to disk.
