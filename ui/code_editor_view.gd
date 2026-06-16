@@ -6,21 +6,50 @@ extends CodeEdit
 signal text_edited(doc: EditorDocument)
 signal completion_requested(doc: EditorDocument, line: int, column: int)
 signal caret_moved(doc: EditorDocument, line: int, column: int)
+signal line_left(view: CodeEditorView, line_index: int)
+signal trait_import_requested(view: CodeEditorView)
+signal trait_expand_requested(view: CodeEditorView, trait_name: String)
 
 var document: EditorDocument
 
 var _suppress_text_signal: bool = false
+var _last_caret_line: int = 0
+# Trait names provider (set by the shell) — used to validate an `#t Name` Enter-expansion.
+var _trait_provider := Callable()
+# Body line ranges [first, last] of read-only trait mirror blocks in the current buffer.
+var _mirror_ranges: Array[Vector2i] = []
+# Lines currently marked by diagnostics (so they can be cleared before re-applying).
+var _diag_lines: Array[int] = []
+# Diagnostic message per line, for the hover tooltip.
+var _diag_messages: Dictionary[int, String] = {}
+
+const _DIAG_GUTTER := 0
+
+# Quick-symbols: a digit typed as the first non-whitespace char of a line becomes its
+# US-keyboard shifted symbol (index-aligned), e.g. `2` -> `@` for annotations.
+const _DIGITS := "1234567890"
+const _SYMBOLS := "!@#$%^&*()"
 
 # Function-declaration contexts: name being typed (suppress completion), a complete
 # name (space -> `()`), and a parameter name being typed before any `:`.
 static var _re_func_name_typing := RegEx.create_from_string("^\\s*func\\s+\\w*$")
 static var _re_func_name_done := RegEx.create_from_string("^\\s*func\\s+\\w+$")
 static var _re_func_param_name := RegEx.create_from_string("^\\s*func\\s+\\w+\\s*\\([^):]*$")
+# A complete func signature (with optional `-> Type`) ending in `=>`; group 1 = signature.
+static var _re_oneline_func := RegEx.create_from_string("^(\\s*func\\s+\\w+\\s*\\([^)]*\\)(?:\\s*->\\s*[\\w.\\[\\]]+)?)\\s*=>$")
+# A complete func signature `func name(...)` — prefix before a just-typed `-` → ` -> `.
+static var _re_func_sig := RegEx.create_from_string("^\\s*func\\s+\\w+\\s*\\(.*\\)$")
+# Prefix ending in a declaration keyword (so the next token is a NAME, not a type) —
+# used to suppress the v2/v2i abbreviation in `var v2`, `func v2`, etc.
+static var _re_naming_tail := RegEx.create_from_string("(?:var|const|func|class|class_name|enum|signal)\\s+$")
+# A Dictionary-typed declaration on the current line (for the `[` -> `{` value fix).
+static var _re_dict_decl := RegEx.create_from_string("(?:var|const)\\s+\\w+\\s*:\\s*Dictionary")
 
 func _ready() -> void:
 	text_changed.connect(_on_text_changed)
 	caret_changed.connect(_on_caret_changed)
 	code_completion_requested.connect(_on_code_completion_requested)
+	focus_exited.connect(_on_focus_exited)
 
 ## Attaches a document and configures appearance/behaviour. Setting the initial
 ## text must not be reported as a user edit, so the change signal is suppressed.
@@ -30,6 +59,10 @@ func bind_document(p_document: EditorDocument, highlighter: CodeHighlighter, tab
 	_suppress_text_signal = true
 	text = document.text
 	_suppress_text_signal = false
+	_refresh_mirror_ranges()
+
+func set_trait_provider(provider: Callable) -> void:
+	_trait_provider = provider
 
 func _configure(highlighter: CodeHighlighter, tab_size: int) -> void:
 	syntax_highlighter = highlighter
@@ -43,6 +76,10 @@ func _configure(highlighter: CodeHighlighter, tab_size: int) -> void:
 	# assignment `=`, call `(`.
 	code_completion_prefixes = PackedStringArray([".", ":", "=", "("])
 	gutters_draw_line_numbers = true
+	# Leftmost gutter (index 0) shows a diagnostic dot per error/warning line.
+	add_gutter(0)
+	set_gutter_type(_DIAG_GUTTER, TextEdit.GUTTER_TYPE_ICON)
+	set_gutter_width(_DIAG_GUTTER, 18)
 	# Set anchors AND offsets so the view fills the host immediately, regardless of
 	# when it is added (set_anchors_preset alone leaves offsets, yielding 0x0 size
 	# when no later layout pass runs — e.g. opening a file while the app is idle).
@@ -63,6 +100,11 @@ func _gui_input(event: InputEvent) -> void:
 	var key := event as InputEventKey
 	if not key.pressed:
 		return
+	# Read-only: swallow edits aimed inside a synced trait mirror (edit the source instead).
+	if _traits_enabled() and _is_editing_key(key) and _caret_in_mirror():
+		DebugLog.line("[trait] read-only mirror — edit the trait source")
+		accept_event()
+		return
 	if key.ctrl_pressed and key.keycode == KEY_SPACE:
 		DebugLog.line("[ctrl-space] force completion")
 		_force_completion()
@@ -73,6 +115,8 @@ func _gui_input(event: InputEvent) -> void:
 		DebugLog.line("[dot-accept] confirm selected + '.'")
 		confirm_code_completion()
 		insert_text_at_caret(".")
+		accept_event()
+	elif (key.keycode == KEY_ENTER or key.keycode == KEY_KP_ENTER) and get_code_completion_selected_index() < 0 and (_try_expand_trait() or _try_expand_strenum()):
 		accept_event()
 
 ## Forces a completion popup even with an empty word. CodeEdit needs the char
@@ -92,12 +136,100 @@ func _force_completion() -> void:
 	else:
 		request_code_completion(true)
 
+## On Enter, expands a `strenum Name: a, b, c` line into a class_name holder of prefixed
+## StringName consts. Returns true (consumes the Enter) when an expansion happened.
+func _try_expand_strenum() -> bool:
+	var line := get_caret_line()
+	var line_text := get_line(line)
+	if not StringEnumExpander.is_declaration(line_text):
+		return false
+	var expanded := StringEnumExpander.expand(line_text)
+	if expanded.is_empty():
+		return false
+	_suppress_text_signal = true
+	remove_text(line, 0, line, line_text.length())
+	set_caret_line(line)
+	set_caret_column(0)
+	insert_text_at_caret(expanded)
+	_suppress_text_signal = false
+	return true
+
+## On Enter, expands a `#t TraitName` line into the trait's read-only mirror block. Only
+## consumes Enter when the name is a known trait (else the line stays a normal comment).
+## The controller does the insertion via `insert_trait_block` (it owns the trait bodies).
+func _try_expand_trait() -> bool:
+	if not _traits_enabled():
+		return false
+	var line_text := get_line(get_caret_line())
+	if not TraitMirror.is_import_line(line_text):
+		return false
+	var trait_name := TraitMirror.import_partial(line_text)
+	if trait_name.is_empty() or not _trait_known(trait_name):
+		return false
+	trait_expand_requested.emit(self, trait_name)
+	return true
+
+func _trait_known(trait_name: String) -> bool:
+	if not _trait_provider.is_valid():
+		return false
+	var names: PackedStringArray = _trait_provider.call()
+	return trait_name in names
+
+## Replaces the current `#t ...` line with a multi-line trait mirror block. Called by the
+## TraitController; reported as an edit so the tab/auto-save react, then mirror ranges refresh.
+func insert_trait_block(block_text: String) -> void:
+	var line := get_caret_line()
+	var line_text := get_line(line)
+	_suppress_text_signal = true
+	remove_text(line, 0, line, line_text.length())
+	set_caret_line(line)
+	set_caret_column(0)
+	insert_text_at_caret(block_text)
+	_suppress_text_signal = false
+	_refresh_mirror_ranges()
+	if document != null:
+		document.text = text
+		document.is_modified = true
+		text_edited.emit(document)
+
+func _traits_enabled() -> bool:
+	return Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.TRAITS_ENABLED, true)
+
+## Recomputes the body line ranges of trait mirror blocks (the read-only spans). Body lines
+## are between the `#region`/`#endregion` markers; the marker lines stay editable.
+func _refresh_mirror_ranges() -> void:
+	_mirror_ranges.clear()
+	if not _traits_enabled():
+		return
+	for block in TraitBlockParser.mirrors(text):
+		if block.end_line - 1 >= block.start_line + 1:
+			_mirror_ranges.append(Vector2i(block.start_line + 1, block.end_line - 1))
+
+func _caret_in_mirror() -> bool:
+	var line := get_caret_line()
+	for range_lines in _mirror_ranges:
+		if line >= range_lines.x and line <= range_lines.y:
+			return true
+	return false
+
+## Keys that would modify the buffer (so they can be blocked inside a read-only mirror).
+func _is_editing_key(key: InputEventKey) -> bool:
+	if key.ctrl_pressed and (key.keycode == KEY_V or key.keycode == KEY_X):
+		return true  # paste / cut
+	if key.ctrl_pressed or key.alt_pressed or key.meta_pressed:
+		return false
+	match key.keycode:
+		KEY_BACKSPACE, KEY_DELETE, KEY_ENTER, KEY_KP_ENTER, KEY_TAB:
+			return true
+	return key.unicode >= 32
+
 func _on_text_changed() -> void:
 	if _suppress_text_signal or document == null:
 		return
 	var structural := _apply_typing_fixes()
 	document.text = text
 	document.is_modified = true
+	_refresh_mirror_ranges()
 	text_edited.emit(document)
 	if not structural:
 		_maybe_autocomplete()
@@ -106,10 +238,48 @@ func _on_text_changed() -> void:
 ## (so completion should not be requested this change). `func name ` -> `name()` with
 ## the caret between the parens; otherwise collapse a just-typed mid-line double space.
 func _apply_typing_fixes() -> bool:
+	if _expand_oneline_func():
+		return true
 	if _complete_func_parens():
+		return true
+	if _expand_return_arrow():
+		return true
+	if _expand_zero_float():
+		return true
+	if _expand_vector_abbrev():
+		return true
+	if _dict_bracket_to_brace():
+		return true
+	if _quick_symbol():
+		return true
+	if _shift_logical_operator():
 		return true
 	_collapse_double_space()
 	return false
+
+## Typing `=>` at the end of a function signature expands it to a one-line body:
+## `func square(x) => x * x` -> `func square(x): return x * x` (caret after `return `).
+## GDScript natively allows one-line bodies, so the result runs in stock Godot.
+func _expand_oneline_func() -> bool:
+	var line := get_caret_line()
+	var column := get_caret_column()
+	if column < 2:
+		return false
+	var line_text := get_line(line)
+	if line_text.substr(column - 1, 1) != ">" or line_text.substr(column - 2, 1) != "=":
+		return false
+	if _in_string_or_comment(line_text, column):
+		return false
+	var m := _re_oneline_func.search(line_text.substr(0, column))
+	if m == null:
+		return false
+	_suppress_text_signal = true
+	remove_text(line, 0, line, column)
+	set_caret_line(line)
+	set_caret_column(0)
+	insert_text_at_caret(m.get_string(1) + ": return ")
+	_suppress_text_signal = false
+	return true
 
 ## Typing a space right after `func name` turns it into `name()` with the caret inside
 ## (the user is expected to type the first parameter name there).
@@ -128,6 +298,176 @@ func _complete_func_parens() -> bool:
 	set_caret_column(paren_pos + 1)
 	_suppress_text_signal = false
 	return true
+
+## Typing `-` right after a func signature's `)` expands to ` -> ` (the return-type
+## arrow), caret left ready to type the type: `func foo()` + `-` -> `func foo() -> `.
+func _expand_return_arrow() -> bool:
+	var line := get_caret_line()
+	var column := get_caret_column()
+	if column < 2:
+		return false
+	var line_text := get_line(line)
+	if line_text.substr(column - 1, 1) != "-" or line_text.substr(column - 2, 1) != ")":
+		return false
+	if _in_string_or_comment(line_text, column):
+		return false
+	if _re_func_sig.search(line_text.substr(0, column - 1)) == null:
+		return false
+	_suppress_text_signal = true
+	remove_text(line, column - 1, line, column)
+	set_caret_line(line)
+	set_caret_column(column - 1)
+	insert_text_at_caret(" -> ")
+	_suppress_text_signal = false
+	return true
+
+## Typing a second `0` directly after `=` (ignoring spaces) means a float: `x = 00`
+## becomes `x = 0.` with the caret after the dot, ready for the fractional part.
+func _expand_zero_float() -> bool:
+	var line := get_caret_line()
+	var column := get_caret_column()
+	if column < 2:
+		return false
+	var line_text := get_line(line)
+	if line_text.substr(column - 1, 1) != "0" or line_text.substr(column - 2, 1) != "0":
+		return false
+	var i := column - 2
+	while i > 0 and line_text.substr(i - 1, 1) == " ":
+		i -= 1
+	if i <= 0 or line_text.substr(i - 1, 1) != "=":
+		return false
+	if _in_string_or_comment(line_text, column):
+		return false
+	_suppress_text_signal = true
+	remove_text(line, column - 1, line, column)
+	set_caret_line(line)
+	set_caret_column(column - 1)
+	insert_text_at_caret(".")
+	_suppress_text_signal = false
+	return true
+
+## Vector abbreviations in a type/value position: `v2`+space -> `Vector2 `, and
+## `v2i` -> `Vector2i` (no space needed). Scoped to standalone tokens that are NOT a
+## declaration name (`var v2`, param names…) so it never clobbers an identifier.
+func _expand_vector_abbrev() -> bool:
+	var line := get_caret_line()
+	var column := get_caret_column()
+	if column < 1:
+		return false
+	var line_text := get_line(line)
+	if _in_string_or_comment(line_text, column):
+		return false
+	var last := line_text.substr(column - 1, 1)
+	if last == " ":  # space typed right after `v2`
+		return _try_vector_token(line, column - 1, "v2", "Vector2", true)
+	if last == "i":  # `i` typed, completing `v2i`
+		return _try_vector_token(line, column, "v2i", "Vector2i", false)
+	return false
+
+## Replaces the `abbr` token ending at `token_end` (exclusive) with `full` when it is a
+## standalone, non-naming token. `keep_trailing` leaves the char after the token (the space).
+func _try_vector_token(line: int, token_end: int, abbr: String, full: String, keep_trailing: bool) -> bool:
+	var line_text := get_line(line)
+	var start := token_end - abbr.length()
+	if start < 0 or line_text.substr(start, abbr.length()) != abbr:
+		return false
+	if start > 0 and _is_word_char(line_text.substr(start - 1, 1)):
+		return false  # part of a longer identifier (e.g. `prov2`)
+	var before := line_text.substr(0, start)
+	if _re_naming_tail.search(before) != null or _re_func_param_name.search(before) != null:
+		return false  # naming a new symbol, not referencing a type
+	_suppress_text_signal = true
+	remove_text(line, start, line, token_end)
+	set_caret_line(line)
+	set_caret_column(start)
+	insert_text_at_caret(full)
+	set_caret_column(start + full.length() + (1 if keep_trailing else 0))
+	_suppress_text_signal = false
+	return true
+
+## Typing `[` to start a Dictionary literal value swaps it to `{` (Dictionary syntax),
+## keeping the auto-closed pair and the caret between the braces. Same-line decl only.
+func _dict_bracket_to_brace() -> bool:
+	var line := get_caret_line()
+	var column := get_caret_column()
+	if column < 1:
+		return false
+	var line_text := get_line(line)
+	if line_text.substr(column - 1, 1) != "[":
+		return false
+	var prefix := line_text.substr(0, column - 1).rstrip(" \t")
+	if not prefix.ends_with("=") or prefix.ends_with("=="):
+		return false  # the `[` must start the assigned value
+	if _re_dict_decl.search(prefix) == null:
+		return false
+	if _in_string_or_comment(line_text, column):
+		return false
+	var has_close := column < line_text.length() and line_text.substr(column, 1) == "]"
+	_suppress_text_signal = true
+	remove_text(line, column - 1, line, column + (1 if has_close else 0))
+	set_caret_line(line)
+	set_caret_column(column - 1)
+	insert_text_at_caret("{}" if has_close else "{")
+	set_caret_column(column)  # between the braces
+	_suppress_text_signal = false
+	return true
+
+## A digit typed as the first non-whitespace char of a line → its shifted symbol
+## (`2`→`@`, etc.), for typing annotations/comments without Shift. Off by default
+## (`editor/quick_symbols`) since it overrides plain digit-at-line-start input.
+func _quick_symbol() -> bool:
+	if not Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.QUICK_SYMBOLS, false):
+		return false
+	var column := get_caret_column()
+	if column < 1:
+		return false
+	var line := get_caret_line()
+	var line_text := get_line(line)
+	var idx := _DIGITS.find(line_text.substr(column - 1, 1))
+	if idx == -1 or line_text.substr(0, column - 1).strip_edges() != "":
+		return false  # not a digit, or not the first non-whitespace char
+	_suppress_text_signal = true
+	remove_text(line, column - 1, line, column)
+	set_caret_line(line)
+	set_caret_column(column - 1)
+	insert_text_at_caret(_SYMBOLS.substr(idx, 1))
+	_suppress_text_signal = false
+	return true
+
+## Input-shifting (safe subset): in an `<operand> ` slot, typing `7` -> `&& ` and `\`
+## -> `|| ` (the keys whose Shift form is `&`/`|`), avoiding Shift for logical operators.
+## Only fires where the bare `7`/`\` would be invalid GDScript, so it can't eat a number.
+## `1`->`!` is intentionally NOT done — a bare `1` is a valid number everywhere `!` fits.
+## Off by default (`editor/input_shifting`).
+func _shift_logical_operator() -> bool:
+	if not Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.INPUT_SHIFTING, false):
+		return false
+	var column := get_caret_column()
+	if column < 3:
+		return false
+	var line := get_caret_line()
+	var line_text := get_line(line)
+	var op := ""
+	match line_text.substr(column - 1, 1):
+		"7": op = "&&"
+		"\\": op = "||"
+		_: return false
+	# Require `<operand><space>` immediately before the typed key (so a number/`\` there
+	# would be a syntax error — meaning the user means the operator).
+	if line_text.substr(column - 2, 1) != " " or not _is_operand_char(line_text.substr(column - 3, 1)):
+		return false
+	if _in_string_or_comment(line_text, column):
+		return false
+	_suppress_text_signal = true
+	remove_text(line, column - 1, line, column)
+	set_caret_line(line)
+	set_caret_column(column - 1)
+	insert_text_at_caret(op + " ")
+	_suppress_text_signal = false
+	return true
+
+func _is_operand_char(ch: String) -> bool:
+	return _is_word_char(ch) or ch == ")" or ch == "]" or ch == "\"" or ch == "'"
 
 func _collapse_double_space() -> void:
 	var line := get_caret_line()
@@ -171,6 +511,10 @@ func _maybe_autocomplete() -> void:
 	var line_text := get_line(line)
 	if column <= 0 or column > line_text.length():
 		return
+	# Trait import line (`#t`, `#t Dam`): offer the trait menu instead of code completion.
+	if _traits_enabled() and TraitMirror.is_import_line(line_text):
+		trait_import_requested.emit(self)
+		return
 	# Naming a new function or parameter — the user is inventing a name, not picking
 	# an existing symbol, so don't suggest anything.
 	var prefix := line_text.substr(0, column)
@@ -186,7 +530,101 @@ func _is_word_char(ch: String) -> bool:
 func _on_caret_changed() -> void:
 	if document == null:
 		return
-	caret_moved.emit(document, get_caret_line(), get_caret_column())
+	var current_line := get_caret_line()
+	if current_line != _last_caret_line:
+		line_left.emit(self, _last_caret_line)
+		_last_caret_line = current_line
+	caret_moved.emit(document, current_line, get_caret_column())
+
+func _on_focus_exited() -> void:
+	if document != null:
+		line_left.emit(self, get_caret_line())
+
+## Replaces one line's text in place (used by auto type-by-value). Does not disturb
+## the caret on other lines; reported as an edit so the document stays in sync.
+func apply_explicit_type(line_index: int, new_text: String) -> void:
+	if line_index < 0 or line_index >= get_line_count():
+		return
+	_suppress_text_signal = true
+	set_line(line_index, new_text)
+	_suppress_text_signal = false
+	if document != null:
+		document.text = text
+		document.is_modified = true
+
+## Replaces one line's text and places the caret at `caret_col` (used by auto-spacing).
+## Not reported as a user edit, so it won't re-arm the debounce/auto-save loop.
+func apply_formatted_line(line_index: int, new_text: String, caret_col: int) -> void:
+	if line_index < 0 or line_index >= get_line_count():
+		return
+	_suppress_text_signal = true
+	set_line(line_index, new_text)
+	set_caret_line(line_index)
+	set_caret_column(clampi(caret_col, 0, new_text.length()))
+	_suppress_text_signal = false
+	if document != null:
+		document.text = text
+		document.is_modified = true
+
+## Replaces one line (used by a quick-fix), keeping the caret on it and reporting an edit so
+## the tab/auto-save/lint react. The caret column is clamped to the new line length.
+func apply_quick_fix(line_index: int, new_text: String) -> void:
+	if line_index < 0 or line_index >= get_line_count():
+		return
+	_suppress_text_signal = true
+	set_line(line_index, new_text)
+	set_caret_line(line_index)
+	set_caret_column(clampi(get_caret_column(), 0, new_text.length()))
+	_suppress_text_signal = false
+	if document != null:
+		document.text = text
+		document.is_modified = true
+		text_edited.emit(document)
+
+## Replaces the whole buffer (used by find/replace), placing the caret and keeping the
+## document in sync. Reported as an edit so tab-dirty/auto-save react.
+func set_document_text(new_text: String, caret_line: int, caret_col: int) -> void:
+	_suppress_text_signal = true
+	text = new_text
+	set_caret_line(clampi(caret_line, 0, maxi(0, get_line_count() - 1)))
+	set_caret_column(clampi(caret_col, 0, get_line(get_caret_line()).length()))
+	_suppress_text_signal = false
+	if document != null:
+		document.text = text
+		document.is_modified = true
+		text_edited.emit(document)
+
+## Marks lines flagged by diagnostics: a faint line tint (red errors / yellow warnings) plus
+## a gutter dot, and stores the message for the hover tooltip. Previous marks are cleared
+## first; out-of-range lines (stale after edits) are skipped.
+func apply_diagnostics(diagnostics: Array[Diagnostic]) -> void:
+	for marked in _diag_lines:
+		if marked < get_line_count():
+			set_line_background_color(marked, Color(0, 0, 0, 0))
+			set_line_gutter_icon(marked, _DIAG_GUTTER, null)
+	_diag_lines.clear()
+	_diag_messages.clear()
+	# Apply warnings first so an error on the same line wins the tint/gutter/message.
+	var ordered := diagnostics.duplicate()
+	ordered.sort_custom(func(a: Diagnostic, b: Diagnostic) -> bool: return not a.is_error() and b.is_error())
+	for diag in ordered:
+		if diag.line < 0 or diag.line >= get_line_count():
+			continue
+		var tint := ThemeProvider.ERROR if diag.is_error() else ThemeProvider.WARNING
+		tint.a = 0.16
+		set_line_background_color(diag.line, tint)
+		set_line_gutter_icon(diag.line, _DIAG_GUTTER, DiagnosticIcons.error_icon() if diag.is_error() else DiagnosticIcons.warning_icon())
+		_diag_lines.append(diag.line)
+		_diag_messages[diag.line] = diag.message
+
+## The diagnostic message on a line, or "" — used by the hover tooltip + tests.
+func diagnostic_at_line(line: int) -> String:
+	return _diag_messages.get(line, "")
+
+## Shows the diagnostic message when hovering over a flagged line.
+func _get_tooltip(at_position: Vector2) -> String:
+	var pos := get_line_column_at_pos(Vector2i(at_position))
+	return _diag_messages.get(pos.y, "")
 
 func _on_code_completion_requested() -> void:
 	if document == null:

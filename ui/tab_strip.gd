@@ -16,6 +16,13 @@ func _ready() -> void:
 	tab_selected.connect(_on_tab_selected)
 	tab_close_pressed.connect(_on_tab_close_pressed)
 
+func _gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and event.pressed and event.button_index == MOUSE_BUTTON_MIDDLE:
+		var idx := get_tab_idx_at_point((event as InputEventMouseButton).position)
+		if idx != -1 and idx < _paths.size():
+			tab_close_requested.emit(_paths[idx])
+			accept_event()
+
 func add_document(doc: EditorDocument) -> void:
 	_paths.append(doc.path)
 	add_tab(_title_for(doc))

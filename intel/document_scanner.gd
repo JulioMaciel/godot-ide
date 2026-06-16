@@ -5,9 +5,11 @@ class_name DocumentScanner
 
 static var _re_extends := RegEx.create_from_string("^\\s*extends\\s+\"?([A-Za-z_][A-Za-z0-9_]*)")
 static var _re_class_name := RegEx.create_from_string("^\\s*class_name\\s+([A-Za-z_][A-Za-z0-9_]*)")
-static var _re_func := RegEx.create_from_string("^\\s*(?:static\\s+)?func\\s+([A-Za-z_]\\w*)\\s*\\(.*\\)\\s*(?:->\\s*([A-Za-z_]\\w*))?")
-static var _re_var := RegEx.create_from_string("^\\s*(?:@\\w+\\s+)*(?:static\\s+)?var\\s+([A-Za-z_]\\w*)(?:\\s*:\\s*([A-Za-z_]\\w*))?")
-static var _re_const := RegEx.create_from_string("^\\s*const\\s+([A-Za-z_]\\w*)(?:\\s*:\\s*([A-Za-z_]\\w*))?")
+# Type captures allow a dotted type (`GE.DIRECTION`, `Foo.Inner`); `[\w.]*` stops at `[` so a
+# typed collection still captures the outer type (`Array[int]` → `Array`).
+static var _re_func := RegEx.create_from_string("^\\s*(?:static\\s+)?func\\s+([A-Za-z_]\\w*)\\s*\\(.*\\)\\s*(?:->\\s*([A-Za-z_][\\w.]*))?")
+static var _re_var := RegEx.create_from_string("^\\s*(?:@\\w+\\s+)*(?:static\\s+)?var\\s+([A-Za-z_]\\w*)(?:\\s*:\\s*([A-Za-z_][\\w.]*))?")
+static var _re_const := RegEx.create_from_string("^\\s*const\\s+([A-Za-z_]\\w*)(?:\\s*:\\s*([A-Za-z_][\\w.]*))?")
 static var _re_enum := RegEx.create_from_string("^\\s*enum\\s+([A-Za-z_]\\w*)")
 static var _re_signal := RegEx.create_from_string("^\\s*signal\\s+([A-Za-z_]\\w*)")
 static var _re_enum_block := RegEx.create_from_string("(?s)enum\\s+([A-Za-z_]\\w*)\\s*\\{([^}]*)\\}")
@@ -52,6 +54,15 @@ static func local_symbols(text: String) -> Array[CompletionItem]:
 			items.append(CompletionItem.new(sm.get_string(1), CompletionItem.Kind.SIGNAL, "", "", CompletionItem.LOC_LOCAL))
 	return items
 
+## The member name declared on a single line (func/var/const/enum/signal), or "" if the line
+## declares no member. Used by collision detection to map a member to its exact line.
+static func member_at_line(line: String) -> String:
+	for re: RegEx in [_re_func, _re_var, _re_const, _re_enum, _re_signal]:
+		var m := re.search(line)
+		if m != null:
+			return m.get_string(1)
+	return ""
+
 ## Maps each enum name in the document to its value identifiers (comment-stripped).
 static func enum_values(text: String) -> Dictionary[String, PackedStringArray]:
 	var result: Dictionary[String, PackedStringArray] = {}
@@ -75,7 +86,7 @@ static func _strip_comments(body: String) -> String:
 ## Best-effort type of a declared variable: `var x: Type` or `var x := Type(...)`
 ## / `var x := Type.new()`. Returns "" if not resolvable.
 static func var_type(text: String, var_name: String) -> String:
-	var re_typed := RegEx.create_from_string("^\\s*(?:@\\w+\\s+)*(?:static\\s+)?var\\s+" + var_name + "\\s*:\\s*([A-Za-z_]\\w*)")
+	var re_typed := RegEx.create_from_string("^\\s*(?:@\\w+\\s+)*(?:static\\s+)?var\\s+" + var_name + "\\s*:\\s*([A-Za-z_][\\w.]*)")
 	var re_infer := RegEx.create_from_string("^\\s*(?:@\\w+\\s+)*(?:static\\s+)?var\\s+" + var_name + "\\s*:?=\\s*([A-Za-z_]\\w*)\\s*[.(]")
 	for line in text.split("\n"):
 		var mt := re_typed.search(line)

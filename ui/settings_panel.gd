@@ -1,0 +1,130 @@
+class_name SettingsPanel
+extends Window
+## Settings & shortcuts dialog (dark, embedded). Toggles/numbers write to the `Settings`
+## autoload; shortcut rows go through a ShortcutRegistry. Presentation only — it persists
+## values and lets the shell react to Settings.settings_changed for live theme/tab updates.
+
+var _registry: ShortcutRegistry
+var _capture_buttons: Dictionary[StringName, ShortcutCaptureButton] = {}
+
+## Called by the shell right after add_child(): supplies the registry and builds the UI.
+func setup(registry: ShortcutRegistry) -> void:
+	_registry = registry
+	_registry.binding_changed.connect(_on_binding_changed)
+	_build()
+
+# --- Construction -----------------------------------------------------------
+
+func _build() -> void:
+	title = "Settings"
+	min_size = Vector2i(440, 480)
+	wrap_controls = true
+	visible = false
+	close_requested.connect(hide)
+
+	var background := ColorRect.new()
+	background.color = ThemeProvider.SURFACE
+	background.set_anchors_preset(Control.PRESET_FULL_RECT)
+	background.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	add_child(background)
+
+	var margin := MarginContainer.new()
+	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	for side: StringName in [&"margin_left", &"margin_right", &"margin_top", &"margin_bottom"]:
+		margin.add_theme_constant_override(side, 14)
+	add_child(margin)
+
+	var scroll := ScrollContainer.new()
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	margin.add_child(scroll)
+
+	var vbox := VBoxContainer.new()
+	vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	vbox.add_theme_constant_override(&"separation", 6)
+	scroll.add_child(vbox)
+
+	_add_header(vbox, "Editor")
+	_add_toggle(vbox, "Autocomplete", SettingsKeys.SECTION_EDITOR, SettingsKeys.AUTOCOMPLETE_ENABLED, true)
+	_add_toggle(vbox, "Auto-save", SettingsKeys.SECTION_EDITOR, SettingsKeys.AUTO_SAVE, true)
+	_add_toggle(vbox, "Auto type by value", SettingsKeys.SECTION_EDITOR, SettingsKeys.AUTO_TYPE_BY_VALUE, true)
+	_add_toggle(vbox, "Hide private members", SettingsKeys.SECTION_EDITOR, SettingsKeys.HIDE_PRIVATE_MEMBERS, true)
+	_add_toggle(vbox, "Auto-spacing (settle)", SettingsKeys.SECTION_EDITOR, SettingsKeys.AUTO_SPACE, true)
+	_add_toggle(vbox, "Quick symbols (line start)", SettingsKeys.SECTION_EDITOR, SettingsKeys.QUICK_SYMBOLS, false)
+	_add_toggle(vbox, "Input shifting (&& ||)", SettingsKeys.SECTION_EDITOR, SettingsKeys.INPUT_SHIFTING, false)
+	_add_toggle(vbox, "Traits (#t import + sync)", SettingsKeys.SECTION_EDITOR, SettingsKeys.TRAITS_ENABLED, true)
+	_add_number(vbox, "Font size", SettingsKeys.SECTION_EDITOR, SettingsKeys.FONT_SIZE, 15, 8, 40)
+	_add_number(vbox, "Tab size", SettingsKeys.SECTION_EDITOR, SettingsKeys.TAB_SIZE, 4, 1, 8)
+
+	_add_header(vbox, "Diagnostics")
+	_add_toggle(vbox, "Live error checking", SettingsKeys.SECTION_EDITOR, SettingsKeys.DIAGNOSTICS_ENABLED, true)
+	_add_toggle(vbox, "Lint warnings (project rules)", SettingsKeys.SECTION_EDITOR, SettingsKeys.LINT_WARNINGS, true)
+	_add_toggle(vbox, "Debug logging", SettingsKeys.SECTION_DEBUG, SettingsKeys.LOG_ENABLED, true)
+
+	_add_header(vbox, "Shortcuts")
+	for action: StringName in ShortcutDefaults.ordered_actions():
+		_add_shortcut_row(vbox, action)
+
+# --- Row builders -----------------------------------------------------------
+
+func _add_header(parent: Control, text: String) -> void:
+	var spacer := Control.new()
+	spacer.custom_minimum_size = Vector2(0, 8)
+	parent.add_child(spacer)
+	var label := Label.new()
+	label.text = text
+	label.add_theme_color_override(&"font_color", ThemeProvider.ACCENT)
+	parent.add_child(label)
+	var rule := HSeparator.new()
+	parent.add_child(rule)
+
+func _add_toggle(parent: Control, label: String, section: StringName, key: StringName, default_value: bool) -> void:
+	var row := _row(label)
+	var check := CheckButton.new()
+	check.focus_mode = Control.FOCUS_NONE
+	check.button_pressed = Settings.get_bool(section, key, default_value)
+	check.toggled.connect(func(on: bool) -> void: Settings.set_bool(section, key, on))
+	row.add_child(check)
+	parent.add_child(row)
+
+func _add_number(parent: Control, label: String, section: StringName, key: StringName, default_value: int, min_value: int, max_value: int) -> void:
+	var row := _row(label)
+	var spin := SpinBox.new()
+	spin.min_value = min_value
+	spin.max_value = max_value
+	spin.step = 1
+	spin.value = Settings.get_int(section, key, default_value)
+	spin.value_changed.connect(func(v: float) -> void: Settings.set_int(section, key, int(v)))
+	row.add_child(spin)
+	parent.add_child(row)
+
+func _add_shortcut_row(parent: Control, action: StringName) -> void:
+	var row := _row(ShortcutDefaults.label_of(action))
+	var capture := ShortcutCaptureButton.new()
+	capture.custom_minimum_size = Vector2(150, 0)
+	capture.set_display(_registry.display_of(action))
+	capture.captured.connect(func(packed: int) -> void: _registry.rebind(action, packed))
+	row.add_child(capture)
+	_capture_buttons[action] = capture
+	var reset := Button.new()
+	reset.text = "Reset"
+	reset.focus_mode = Control.FOCUS_NONE
+	reset.pressed.connect(func() -> void: _registry.reset(action))
+	row.add_child(reset)
+	parent.add_child(row)
+
+## A horizontal row whose leading label expands to push the controls to the right.
+func _row(label: String) -> HBoxContainer:
+	var row := HBoxContainer.new()
+	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	var text := Label.new()
+	text.text = label
+	text.add_theme_color_override(&"font_color", ThemeProvider.FG)
+	text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	row.add_child(text)
+	return row
+
+# --- Reactions --------------------------------------------------------------
+
+func _on_binding_changed(action: StringName) -> void:
+	if _capture_buttons.has(action):
+		_capture_buttons[action].set_display(_registry.display_of(action))

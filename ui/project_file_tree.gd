@@ -1,9 +1,12 @@
 class_name ProjectFileTree
 extends Tree
 ## File dock: shows the opened project folder, filtered to GDScript files.
-## Emits file_activated(path) on double-click / Enter; knows nothing about tabs.
+## Translates mouse buttons into open intents; knows nothing about tabs.
 
-signal file_activated(path: String)
+## How a file should be opened (the shell decides the tab behaviour).
+enum Mode { PREVIEW, NEW_TAB, FOCUS_OR_OPEN }
+
+signal file_requested(path: String, mode: int)
 
 const SCRIPT_EXT := "gd"
 
@@ -14,9 +17,33 @@ func _ready() -> void:
 	allow_rmb_select = true
 	item_activated.connect(_on_item_activated)
 
+func _gui_input(event: InputEvent) -> void:
+	if not (event is InputEventMouseButton) or not event.pressed:
+		return
+	var mb := event as InputEventMouseButton
+	var item := get_item_at_position(mb.position)
+	if item == null:
+		return
+	var path := _path_of(item)
+	if path.is_empty():
+		return  # a folder/root row — let the Tree expand/collapse it
+	match mb.button_index:
+		MOUSE_BUTTON_LEFT:
+			if not mb.double_click:  # double-click is handled by item_activated (NEW_TAB)
+				file_requested.emit(path, Mode.PREVIEW)
+		MOUSE_BUTTON_MIDDLE:
+			file_requested.emit(path, Mode.NEW_TAB)
+			accept_event()
+		MOUSE_BUTTON_RIGHT:
+			file_requested.emit(path, Mode.FOCUS_OR_OPEN)
+			accept_event()
+
 func set_root(dir: String) -> void:
 	_root_dir = dir
 	_rebuild()
+
+func root_dir() -> String:
+	return _root_dir
 
 func _rebuild() -> void:
 	clear()
@@ -47,12 +74,16 @@ func _populate(parent: TreeItem, dir_path: String) -> void:
 		entry = dir.get_next()
 	dir.list_dir_end()
 
-func _on_item_activated() -> void:
+func _on_item_activated() -> void:  # double-click / Enter -> permanent tab
 	var selected := get_selected()
 	if selected == null:
 		return
-	var meta_value: Variant = selected.get_metadata(0)
+	var path := _path_of(selected)
+	if not path.is_empty():
+		file_requested.emit(path, Mode.NEW_TAB)
+
+func _path_of(item: TreeItem) -> String:
+	var meta_value: Variant = item.get_metadata(0)
 	if typeof(meta_value) == TYPE_STRING:
-		var path: String = meta_value
-		if not path.is_empty():
-			file_activated.emit(path)
+		return meta_value
+	return ""

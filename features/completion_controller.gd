@@ -11,6 +11,9 @@ func _init(engine: CompletionEngine) -> void:
 
 ## Connected via `signal.connect(method.bind(view))`, so `view` is the last arg.
 func on_completion_requested(_doc: EditorDocument, line: int, column: int, view: CodeEditorView) -> void:
+	if not Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.AUTOCOMPLETE_ENABLED, true):
+		view.cancel_code_completion()
+		return
 	# Enum assignment (`var x: GE.DIRECTION =`): don't offer a type choice — insert
 	# the qualified type path and let the user pick only the value.
 	var enum_type := _engine.enum_assignment_type(view.text, line, column)

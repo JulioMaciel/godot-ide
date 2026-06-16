@@ -7,6 +7,7 @@ const SECTION_EDITOR := &"editor"
 const SECTION_LSP := &"lsp"
 const SECTION_UI := &"ui"
 const SECTION_DEBUG := &"debug"
+const SECTION_SHORTCUTS := &"shortcuts"  # keyed by ShortcutActions.* -> packed keycode
 
 # Debug keys
 const LOG_ENABLED := &"log_enabled"
@@ -16,6 +17,16 @@ const FONT_SIZE := &"font_size"
 const TAB_SIZE := &"tab_size"
 const AUTOCOMPLETE_ENABLED := &"autocomplete_enabled"
 const LAST_PROJECT_DIR := &"last_project_dir"
+const AUTO_TYPE_BY_VALUE := &"auto_type_by_value"
+const AUTO_SAVE := &"auto_save"
+const HIDE_PRIVATE_MEMBERS := &"hide_private_members"
+const AUTO_SPACE := &"auto_space"
+const QUICK_SYMBOLS := &"quick_symbols"
+const INPUT_SHIFTING := &"input_shifting"
+const TRAITS_ENABLED := &"traits_enabled"
+const DIAGNOSTICS_ENABLED := &"diagnostics"
+const DIAGNOSTICS_EXE := &"diagnostics_exe"  # Godot binary for --check-only ("" -> this app's exe)
+const LINT_WARNINGS := &"lint_warnings"      # in-process style-rule warnings (the "yellow")
 
 # LSP keys
 const LSP_HOST := &"host"

@@ -1,0 +1,68 @@
+class_name ShortcutDefaults
+## Default keyboard bindings and display metadata for editor commands. Pure data: the
+## ShortcutRegistry loads these, then layers the user's overrides on top. A binding is a
+## packed "keycode with modifiers" int (see InputEventKey.get_keycode_with_modifiers()).
+
+## Default binding per action: action StringName -> packed keycode + modifier mask.
+static func bindings() -> Dictionary[StringName, int]:
+	var defaults: Dictionary[StringName, int] = {}
+	defaults[ShortcutActions.SAVE] = KEY_S | KEY_MASK_CTRL
+	defaults[ShortcutActions.CLOSE_TAB] = KEY_W | KEY_MASK_CTRL
+	defaults[ShortcutActions.OPEN_FILE] = KEY_O | KEY_MASK_CTRL
+	defaults[ShortcutActions.OPEN_FOLDER] = KEY_O | KEY_MASK_CTRL | KEY_MASK_SHIFT
+	defaults[ShortcutActions.OPEN_SETTINGS] = KEY_COMMA | KEY_MASK_CTRL
+	defaults[ShortcutActions.FIND] = KEY_F | KEY_MASK_CTRL
+	defaults[ShortcutActions.GO_TO_DEFINITION] = KEY_F12
+	defaults[ShortcutActions.FIND_IN_PROJECT] = KEY_F | KEY_MASK_CTRL | KEY_MASK_SHIFT
+	defaults[ShortcutActions.RENAME] = KEY_F2
+	defaults[ShortcutActions.TOGGLE_PROBLEMS] = KEY_M | KEY_MASK_CTRL | KEY_MASK_SHIFT
+	defaults[ShortcutActions.QUICK_FIX] = KEY_PERIOD | KEY_MASK_CTRL
+	defaults[ShortcutActions.SCAN_PROJECT] = KEY_B | KEY_MASK_CTRL | KEY_MASK_SHIFT
+	return defaults
+
+## Actions in display order (drives the shortcuts list in the settings panel).
+static func ordered_actions() -> Array[StringName]:
+	var order: Array[StringName] = [
+		ShortcutActions.SAVE,
+		ShortcutActions.CLOSE_TAB,
+		ShortcutActions.OPEN_FILE,
+		ShortcutActions.OPEN_FOLDER,
+		ShortcutActions.OPEN_SETTINGS,
+		ShortcutActions.FIND,
+		ShortcutActions.GO_TO_DEFINITION,
+		ShortcutActions.FIND_IN_PROJECT,
+		ShortcutActions.RENAME,
+		ShortcutActions.TOGGLE_PROBLEMS,
+		ShortcutActions.QUICK_FIX,
+		ShortcutActions.SCAN_PROJECT,
+	]
+	return order
+
+## Human-readable label for an action (shown in the panel).
+static func label_of(action: StringName) -> String:
+	match action:
+		ShortcutActions.SAVE:
+			return "Save"
+		ShortcutActions.CLOSE_TAB:
+			return "Close Tab"
+		ShortcutActions.OPEN_FILE:
+			return "Open File"
+		ShortcutActions.OPEN_FOLDER:
+			return "Open Folder"
+		ShortcutActions.OPEN_SETTINGS:
+			return "Open Settings"
+		ShortcutActions.FIND:
+			return "Find / Replace"
+		ShortcutActions.GO_TO_DEFINITION:
+			return "Go to Definition"
+		ShortcutActions.FIND_IN_PROJECT:
+			return "Find in Project"
+		ShortcutActions.RENAME:
+			return "Rename Symbol"
+		ShortcutActions.TOGGLE_PROBLEMS:
+			return "Toggle Problems"
+		ShortcutActions.QUICK_FIX:
+			return "Quick Fix"
+		ShortcutActions.SCAN_PROJECT:
+			return "Scan Project"
+	return String(action)

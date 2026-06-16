@@ -19,10 +19,25 @@ static var _re_assign_empty := RegEx.create_from_string(":\\s*([A-Za-z_][\\w.]*)
 static var _re_type_decl := RegEx.create_from_string("\\b(?:var|const)\\s+\\w+\\s*:\\s*\\w*$")
 static var _re_type_param := RegEx.create_from_string("[(,]\\s*\\w+\\s*:\\s*\\w*$")
 static var _re_type_return := RegEx.create_from_string("->\\s*\\w*$")
+# An untyped/inferred `var|const NAME (:=|=) RHS` (with optional annotations). NOT a
+# `NAME: Type = ...` (already typed). g1=indent+annotations, g2=var/const, g3=name, g4=RHS.
+static var _re_untyped_decl := RegEx.create_from_string("^(\\s*(?:@\\w+(?:\\s*\\([^)]*\\))?\\s+)*)(var|const)\\s+([A-Za-z_]\\w*)\\s*(?::=|=)\\s*(.+)$")
+# A pure identifier/member/call chain (no operators) — safe to type-resolve.
+static var _re_clean_chain := RegEx.create_from_string("^[A-Za-z_]\\w*(?:\\s*\\([^()]*\\))?(?:\\s*\\.\\s*[A-Za-z_]\\w*(?:\\s*\\([^()]*\\))?)*$")
+static var _re_int := RegEx.create_from_string("^-?(?:0x[0-9A-Fa-f_]+|0b[01_]+|\\d[\\d_]*)$")
+static var _re_float := RegEx.create_from_string("^-?(?:\\d[\\d_]*\\.\\d*|\\.\\d[\\d_]*|\\d[\\d_]*\\.?\\d*[eE][+-]?\\d+)$")
+static var _re_ctor := RegEx.create_from_string("^([A-Za-z_]\\w*)\\s*\\(")
+static var _re_new := RegEx.create_from_string("^([A-Za-z_][\\w.]*)\\.new\\s*\\(")
+# A `match <subject>:` header line; group 1 is the subject expression.
+static var _re_match_header := RegEx.create_from_string("^\\s*match\\s+(.+):\\s*$")
 
 var _project_index := ProjectClassIndex.new()
 var _static_pool: Array[CompletionItem] = []
 var _text_provider := Callable()
+
+## When true, `_`-prefixed members are hidden on external receivers (still shown for the
+## script's own members via `self.`/global completion). The shell syncs this from Settings.
+var hide_private_members: bool = true
 
 func set_text_provider(provider: Callable) -> void:
 	_text_provider = provider
@@ -36,17 +51,30 @@ func refresh_file(path: String, text: String) -> void:
 func project_class_names() -> PackedStringArray:
 	return _project_index.class_names()
 
+## True when `name` is a project `class_name` (a global, uniquely-named symbol — safe to
+## rename project-wide). Used by F2 to choose project-wide vs current-file scope.
+func is_project_class(name: String) -> bool:
+	return not _project_index.path_of(name).is_empty()
+
+## The identifier under/adjacent to the caret (for rename / go-to). "" when none.
+func symbol_at(text: String, line: int, column: int) -> String:
+	var lines := text.split("\n")
+	if line < 0 or line >= lines.size():
+		return ""
+	var line_text: String = lines[line]
+	return _identifier_at(line_text, mini(column, line_text.length()))
+
 func complete(text: String, line: int, column: int) -> Array[CompletionItem]:
 	var prefix_region := _line_prefix(text, line, column)
-	var items: Array[CompletionItem]
 	if _is_type_position(prefix_region):
-		items = _type_completions()
-	else:
-		var chain := _chain_expression(prefix_region)
-		if chain.is_empty():
-			items = _global_completions(text)
-		else:
-			items = _chain_completions(text, chain)
+		return _dedup(_type_completions())
+	var chain := _chain_expression(prefix_region)
+	if not chain.is_empty():
+		return _dedup(_chain_completions(text, chain))
+	# Bare-word (global) position: inside a `match <enum>:` block, offer the enum's cases first
+	# (Rider-style "suggest all enum entries as a match value"), then the usual global symbols.
+	var items := _match_case_completions(text, line, column)
+	items.append_array(_global_completions(text))
 	return _dedup(items)
 
 ## When the caret is right after `=` in `var x: <EnumType> =`, returns the qualified
@@ -62,6 +90,151 @@ func enum_assignment_type(text: String, line: int, column: int) -> String:
 		return type_expr
 	return ""
 
+# --- Go to definition -------------------------------------------------------
+
+## Resolves the identifier under the caret to its declaration: {path, line} or {} when
+## not found (e.g. an engine/native member with no project source). Handles member access
+## (`receiver.member` via type resolution), project `class_name`s, current-doc declarations,
+## and members inherited from a user base class.
+func locate_definition(text: String, current_path: String, line: int, column: int) -> Dictionary:
+	var lines := text.split("\n")
+	if line < 0 or line >= lines.size():
+		return {}
+	var line_text: String = lines[line]
+	var caret := mini(column, line_text.length())
+	var word := _identifier_at(line_text, caret)
+	if word.is_empty():
+		return {}
+	var start := caret - _ident_start_offset(line_text, caret)
+	var before := line_text.substr(0, start).rstrip(" \t")
+	if before.ends_with("."):
+		var receiver := before.substr(0, before.length() - 1).strip_edges()
+		if receiver == "self":
+			var self_line := _decl_line(text, word)
+			return {path = current_path, line = self_line} if self_line >= 0 else _locate_member(_self_base(text), word)
+		var receiver_type := _expression_type(text, receiver)
+		return _locate_member(receiver_type, word) if not receiver_type.is_empty() else {}
+	# Bare identifier: project class, then current doc, then inherited self-member.
+	var class_path := _project_index.path_of(word)
+	if not class_path.is_empty():
+		return {path = class_path, line = maxi(_decl_line(_source_text(class_path), word), 0)}
+	var local_line := _decl_line(text, word)
+	if local_line >= 0:
+		return {path = current_path, line = local_line}
+	return _locate_member(_self_base(text), word)
+
+## Walks a user type and its bases for the source file that declares `member`.
+func _locate_member(type_name: String, member: String) -> Dictionary:
+	var current := type_name
+	var visited: Dictionary[String, bool] = {}
+	while not current.is_empty() and not visited.has(current):
+		visited[current] = true
+		var path := _project_index.path_of(current)
+		if path.is_empty():
+			return {}  # engine/native type — no project source to open
+		var source := _source_text(path)
+		var decl := _decl_line(source, member)
+		if decl >= 0:
+			return {path = path, line = decl}
+		current = DocumentScanner.extends_base(source)
+		if current.is_empty():
+			current = _IMPLICIT_BASE
+	return {}
+
+## First line declaring `name` (var/const/func/signal/enum/class[_name]), or -1.
+func _decl_line(source: String, name: String) -> int:
+	var re := RegEx.create_from_string(
+		"^\\s*(?:@\\w+(?:\\([^)]*\\))?\\s+)*(?:static\\s+)?(?:var|const|func|signal|enum|class_name|class)\\s+" + name + "\\b")
+	var lines := source.split("\n")
+	for i in lines.size():
+		if re.search(lines[i]) != null:
+			return i
+	return -1
+
+## The identifier spanning the caret column (word under/adjacent to the caret).
+func _identifier_at(line_text: String, column: int) -> String:
+	var start := column - _ident_start_offset(line_text, column)
+	var end := column
+	while end < line_text.length() and _is_ident_char(line_text[end]):
+		end += 1
+	return line_text.substr(start, end - start)
+
+func _ident_start_offset(line_text: String, column: int) -> int:
+	var offset := 0
+	while column - offset > 0 and _is_ident_char(line_text[column - offset - 1]):
+		offset += 1
+	return offset
+
+func _is_ident_char(ch: String) -> bool:
+	return ch == "_" or (ch >= "a" and ch <= "z") or (ch >= "A" and ch <= "Z") or (ch >= "0" and ch <= "9")
+
+# --- Auto type-by-value -----------------------------------------------------
+
+## Returns an explicitly-typed rewrite of an untyped/inferred `var|const` line, or ""
+## if it isn't such a declaration or the value's type can't be confidently inferred.
+func rewrite_untyped_declaration(text: String, line: String) -> String:
+	var m := _re_untyped_decl.search(line)
+	if m == null:
+		return ""
+	var rhs := m.get_string(4).strip_edges()
+	var inferred := infer_type(text, rhs)
+	if inferred.is_empty():
+		return ""
+	return "%s%s %s: %s = %s" % [m.get_string(1), m.get_string(2), m.get_string(3), inferred, rhs]
+
+## Best-effort type of an initializer: literals, `Type(...)`/`Type.new()`, and clean
+## identifier/member/call chains. "" when ambiguous (operators, indexing, comments…).
+func infer_type(text: String, expr: String) -> String:
+	var e := expr.strip_edges()
+	if e.is_empty():
+		return ""
+	var literal := _literal_type(e)
+	if not literal.is_empty():
+		return literal
+	var new_m := _re_new.search(e)
+	if new_m != null:
+		return new_m.get_string(1)
+	var ctor := _re_ctor.search(e)
+	if ctor != null and _is_type_name(ctor.get_string(1)):
+		return ctor.get_string(1)
+	if _re_clean_chain.search(e) != null:
+		return _expression_type(text, e)
+	return ""
+
+func _is_type_name(name: String) -> bool:
+	return ClassDB.class_exists(name) or BuiltinTypeMembers.has_type(name) \
+		or name in GdScriptLexicon.BUILTIN_TYPES or not _project_index.path_of(name).is_empty()
+
+func _literal_type(e: String) -> String:
+	if e == "true" or e == "false":
+		return "bool"
+	if e.begins_with("&\"") or e.begins_with("&'"):
+		return "StringName"
+	if e.begins_with("^\"") or e.begins_with("^'"):
+		return "NodePath"
+	if (e.begins_with("\"") and e.ends_with("\"")) or (e.begins_with("'") and e.ends_with("'")):
+		return "String"
+	if e.begins_with("[") and e.ends_with("]"):
+		return "Array"
+	if e.begins_with("{") and e.ends_with("}"):
+		return "Dictionary"
+	if _re_float.search(e) != null:
+		return "float"
+	if _re_int.search(e) != null:
+		return "int"
+	return ""
+
+func _expression_type(text: String, expr: String) -> String:
+	var segments := _split_chain(expr)
+	if segments.is_empty():
+		return ""
+	var current := _resolve_head_type(text, segments[0])
+	for i in range(1, segments.size()):
+		if current.is_empty():
+			return ""
+		current = _type_of_member(current, segments[i])
+	return current
+
 # --- Type-hint completion (after `:` / `->`, only types are valid) -----------
 
 func _is_type_position(prefix_region: String) -> bool:
@@ -74,7 +247,9 @@ func _type_completions() -> Array[CompletionItem]:
 	for class_name_str in _project_index.class_names():
 		items.append(CompletionItem.new(class_name_str, CompletionItem.Kind.CLASS, "", "", CompletionItem.LOC_USER))
 	for builtin in GdScriptLexicon.BUILTIN_TYPES:
-		items.append(CompletionItem.new(builtin, CompletionItem.Kind.CLASS, "", "", CompletionItem.LOC_NATIVE))
+		# Always rank StringName just above String (project convention: prefer StringName).
+		var loc := CompletionItem.LOC_NATIVE - 1 if builtin == "StringName" else CompletionItem.LOC_NATIVE
+		items.append(CompletionItem.new(builtin, CompletionItem.Kind.CLASS, "", "", loc))
 	for engine_class in ClassDbIndex.all_classes():
 		items.append(CompletionItem.new(engine_class, CompletionItem.Kind.CLASS))
 	return items
@@ -104,6 +279,9 @@ func _chain_completions(text: String, chain: String) -> Array[CompletionItem]:
 		current_type = _type_of_member(current_type, segments[i])
 	if current_type.is_empty():
 		return []
+	# An external receiver (not the bare `self.` above): hide convention-private members.
+	if hide_private_members:
+		return _without_private(_all_members(current_type))
 	return _all_members(current_type)
 
 func _resolve_head_type(text: String, head: String) -> String:
@@ -184,6 +362,14 @@ func _self_completions(text: String) -> Array[CompletionItem]:
 	items.append_array(_all_members(_self_base(text)))
 	return items
 
+## Drops `_`-prefixed (convention-private) members — used for external receivers only.
+func _without_private(items: Array[CompletionItem]) -> Array[CompletionItem]:
+	var result: Array[CompletionItem] = []
+	for item in items:
+		if not item.text.begins_with("_"):
+			result.append(item)
+	return result
+
 # --- Global completion ------------------------------------------------------
 
 func _global_completions(text: String) -> Array[CompletionItem]:
@@ -217,6 +403,91 @@ func _is_current_enum(text: String, name: String) -> bool:
 func _qualify_current_enum(text: String, enum_name: String) -> String:
 	var declared := DocumentScanner.declared_class_name(text)
 	return declared + "." + enum_name if not declared.is_empty() else ""
+
+# --- Match-on-enum cases ------------------------------------------------------
+
+## When the caret line sits inside a `match <subject>:` block and the subject resolves to an enum,
+## returns the enum's values as fully-qualified case items (`Direction.NORTH`); [] otherwise.
+func _match_case_completions(text: String, line: int, column: int) -> Array[CompletionItem]:
+	var subject := _match_subject(text, line)
+	if subject.is_empty():
+		return []
+	var enum_type := _expression_type(text, subject)
+	return _enum_cases(text, enum_type) if not enum_type.is_empty() else []
+
+## The line index of the `match …:` header at `caret_line` or directly enclosing it (-1 if none).
+## Used by the "fill all cases" action so it works from the header or anywhere inside the block.
+func match_header_line(text: String, caret_line: int) -> int:
+	var lines := text.split("\n")
+	if caret_line < 0 or caret_line >= lines.size():
+		return -1
+	if _re_match_header.search(lines[caret_line]) != null:
+		return caret_line
+	# Walk up, descending through intervening case/body indents (lowering the bar each time) until a
+	# `match …:` is found at a smaller indent — or we run out (caret isn't inside a match block).
+	var bar := _indent_of(lines[caret_line])
+	for i in range(caret_line - 1, -1, -1):
+		if lines[i].strip_edges().is_empty():
+			continue
+		var ind := _indent_of(lines[i])
+		if ind < bar:
+			if _re_match_header.search(lines[i]) != null:
+				return i
+			bar = ind
+	return -1
+
+## Fully-qualified enum case values for the `match …:` header at `header_line`, or [] when the
+## subject isn't an enum (drives the fill-all-cases action).
+func match_case_values(text: String, header_line: int) -> PackedStringArray:
+	var lines := text.split("\n")
+	if header_line < 0 or header_line >= lines.size():
+		return PackedStringArray()
+	var header := _re_match_header.search(lines[header_line])
+	if header == null:
+		return PackedStringArray()
+	var enum_type := _expression_type(text, header.get_string(1).strip_edges())
+	var out := PackedStringArray()
+	if not enum_type.is_empty():
+		for item in _enum_cases(text, enum_type):
+			out.append(item.text)
+	return out
+
+## The subject of the `match` header that directly encloses `line` (the first line above it at a
+## smaller indent must be that `match …:`), or "" when the caret isn't in a match case position.
+func _match_subject(text: String, line: int) -> String:
+	var lines := text.split("\n")
+	if line <= 0 or line >= lines.size():
+		return ""
+	var caret_indent := _indent_of(lines[line])
+	for i in range(line - 1, -1, -1):
+		var above: String = lines[i]
+		if above.strip_edges().is_empty():
+			continue
+		if _indent_of(above) < caret_indent:
+			var header := _re_match_header.search(above)
+			return header.get_string(1).strip_edges() if header != null else ""
+	return ""
+
+## Enum value items (`EnumName.VALUE` / `Class.Enum.VALUE`) for a resolved enum type, or [].
+func _enum_cases(text: String, enum_type: String) -> Array[CompletionItem]:
+	var values: PackedStringArray
+	if enum_type.contains("."):
+		var parts := enum_type.split(".")
+		if parts.size() != 2 or _project_index.path_of(parts[0]).is_empty():
+			return []
+		values = DocumentScanner.enum_values(_source_text(_project_index.path_of(parts[0]))).get(parts[1], PackedStringArray())
+	else:
+		values = DocumentScanner.enum_values(text).get(enum_type, PackedStringArray())
+	var items: Array[CompletionItem] = []
+	for value in values:
+		items.append(CompletionItem.new(enum_type + "." + value, CompletionItem.Kind.ENUM, "case", "", CompletionItem.LOC_LOCAL))
+	return items
+
+func _indent_of(line: String) -> int:
+	var n := 0
+	while n < line.length() and (line[n] == "\t" or line[n] == " "):
+		n += 1
+	return n
 
 # --- Helpers ----------------------------------------------------------------
 
