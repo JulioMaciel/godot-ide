@@ -780,3 +780,27 @@ restored file overwrite the slot; verify trait/lint pipelines on a standalone `D
 **Still future:** the Traits **conformance** check (Option B — a trait calling required host members),
 collision handling for a same-file trait definition, a quick-fix for the new untyped/return-type
 warnings beyond the menu's two untyped options, and orphan/rename handling of dangling mirrors.
+
+## DONE (2026-06-16) — Overlay documentation panel (Alt+Home / Esc)
+A help panel listing every IDE feature with a short example, dockable so it can sit alongside open
+tabs. SRP split (pure data → presentation → shell placement):
+- `ui/doc_entry.gd` (`DocEntry`, pure data: section/title/description/example) +
+  `ui/docs_catalog.gd` (`DocsCatalog.entries()` — the content, grouped by section; **add a feature
+  here and it shows up, no UI change**). Sections: autocomplete, match-on-enum, quick fixes,
+  diagnostics, navigation, traits, typing helpers, editor.
+- `ui/docs_overlay.gd` (`DocsOverlay`, PanelContainer): header (title + dock buttons
+  **Overlay / Dock → / Dock ↓** + ✕) over a `ScrollContainer` of catalog entries (section headers,
+  gold titles, wrapped descriptions, green code-box examples). Presentation only — emits
+  `dock_requested(Dock)` / `close_requested`; `enum Dock { OVERLAY, RIGHT, DOWN }`.
+- **Shell placement** without restructuring the scene: `_editor_host` is now wrapped in a `_dock_host`
+  Control that also holds `_docs_overlay` (added after the host → drawn on top in overlay mode).
+  `_apply_docs_layout()` sets the two children's anchors per mode via `_set_anchors` (anchors **and**
+  zero offsets — the blank-control gotcha): hidden → editor full; OVERLAY → docs covers the editor;
+  RIGHT/DOWN → editor shrinks to `_DOCS_DOCK_RATIO` (0.5) and docs takes the freed side. Views still
+  add to `_editor_host`. Tabs + file tree stay visible (so the dock-alongside modes are coherent);
+  "over the tabs" = over the editor working area, not the tab strip.
+- **Input:** `ShortcutActions.TOGGLE_DOCS` (Alt+Home, rebindable) → `_toggle_docs`; **Esc** is a fixed
+  (non-rebindable) hide handled early in `_shortcut_input` when the panel is visible.
+- Verified e2e (real Alt+Home/Esc via `push_input`): starts hidden, Alt+Home shows + lays out
+  (1048×714, non-zero), Dock →/↓ split 50/50, Overlay restores full rect, Esc hides + restores the
+  editor; snapshot confirmed the rendered panel. Parse-check clean; throwaways removed.

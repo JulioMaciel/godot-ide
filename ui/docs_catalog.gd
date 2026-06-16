@@ -1,0 +1,110 @@
+class_name DocsCatalog
+## Pure content: the catalog of IDE features shown in the docs overlay, each with a short example.
+## Grouped by `section` (entries are emitted in section order; the overlay inserts a header when the
+## section changes). Add a feature here and it shows up in the panel — no UI change needed.
+
+const AUTOCOMPLETE := "Autocomplete"
+const MATCH := "Match on enum"
+const QUICK_FIX := "Quick fixes (Ctrl+.)"
+const DIAGNOSTICS := "Diagnostics"
+const NAVIGATION := "Navigation & search"
+const TRAITS := "Traits"
+const TYPING := "Typing helpers"
+const EDITOR := "Editor"
+
+static func entries() -> Array[DocEntry]:
+	var e: Array[DocEntry] = []
+
+	e.append(DocEntry.new(AUTOCOMPLETE, "Type-aware completion",
+		"As you type, members of the receiver's resolved type are offered — including inherited and engine members.",
+		"var s: Sprite2D\ns.   # texture, position, rotation, …"))
+	e.append(DocEntry.new(AUTOCOMPLETE, "Chain resolution",
+		"Member chains resolve hop-by-hop, so the final type's members are listed.",
+		"velocity.normalized().   # Vector2 members\nget_parent().   # Node members"))
+	e.append(DocEntry.new(AUTOCOMPLETE, "Force completion",
+		"Trigger completion anywhere with Ctrl+Space (e.g. on an empty line or after an operator).",
+		"Ctrl+Space"))
+
+	e.append(DocEntry.new(MATCH, "Case suggestions",
+		"Inside 'match <subject>:' where the subject is an enum, every enum entry is offered (fully qualified) as a case.",
+		"match dir:\n    Direction.   # NORTH, SOUTH, EAST, WEST"))
+	e.append(DocEntry.new(MATCH, "Fill all cases",
+		"Ctrl+. on a 'match <enum>:' block generates a pass-bodied branch for every value not already present.",
+		"match dir:        # Ctrl+.  →\n    Direction.NORTH:\n        pass\n    Direction.SOUTH:\n        pass"))
+
+	e.append(DocEntry.new(QUICK_FIX, "String → StringName",
+		"A string dictionary key / name argument becomes a StringName.",
+		"d[\"hp\"]   →   d[&\"hp\"]"))
+	e.append(DocEntry.new(QUICK_FIX, "Signal → direct call",
+		"A by-name signal call is rewritten to the direct Godot 4 form.",
+		"connect(\"pressed\", cb)   →   pressed.connect(cb)\nemit_signal(\"hit\", n)    →   hit.emit(n)"))
+	e.append(DocEntry.new(QUICK_FIX, "Type an untyped declaration",
+		"An untyped var/const offers both ':=' inference and an explicit type (a menu appears when several fixes apply).",
+		"var x = 5   →   var x := 5   |   var x: int = 5"))
+
+	e.append(DocEntry.new(DIAGNOSTICS, "Live error checking",
+		"Parse errors are highlighted in the line (red tint + gutter dot + hover message) and listed in the Problems panel.",
+		"var x: int =   # error: expected expression"))
+	e.append(DocEntry.new(DIAGNOSTICS, "Lint warnings",
+		"Project-rule violations are flagged yellow as you type: Variant types, string keys, untyped decls, by-name signals, missing return types.",
+		"var data := cfg.get(\"k\")   # ':=' on .get() infers Variant"))
+	e.append(DocEntry.new(DIAGNOSTICS, "Problems panel",
+		"Toggle the docked problems list with Ctrl+Shift+M; double-click a row to jump to it.",
+		"Ctrl+Shift+M"))
+	e.append(DocEntry.new(DIAGNOSTICS, "Scan whole project",
+		"Ctrl+Shift+B lints every project script and compiles each for errors, filling the Problems panel.",
+		"Ctrl+Shift+B"))
+
+	e.append(DocEntry.new(NAVIGATION, "Go to definition",
+		"F12 jumps to the declaration of the symbol under the caret (opening its file if needed).",
+		"F12"))
+	e.append(DocEntry.new(NAVIGATION, "Find / replace",
+		"Ctrl+F opens find & replace in the active tab (match-case and whole-word toggles).",
+		"Ctrl+F"))
+	e.append(DocEntry.new(NAVIGATION, "Find in project",
+		"Ctrl+Shift+F searches every project script; results group by file.",
+		"Ctrl+Shift+F"))
+	e.append(DocEntry.new(NAVIGATION, "Rename symbol",
+		"F2 renames a class_name across the whole project, or any other symbol within the current file.",
+		"F2"))
+
+	e.append(DocEntry.new(TRAITS, "Import a trait",
+		"Type '#t' on a new line to pick a trait; it expands into a read-only mirror of the trait's code.",
+		"#t Damageable   →   #region @trait Damageable (from res://…)\n    …mirrored code…\n#endregion"))
+	e.append(DocEntry.new(TRAITS, "Synced mirrors",
+		"A trait is defined once in '#region @trait Name'. Editing and saving the definition re-syncs every mirror project-wide.",
+		"#region @trait Damageable\nvar health: int = 100\n#endregion"))
+	e.append(DocEntry.new(TRAITS, "Collision check",
+		"If a mirrored member collides with one of the host's own members, it's flagged as a warning.",
+		"var health: int     # host\n…\nvar health: int     # from trait → collides"))
+
+	e.append(DocEntry.new(TYPING, "One-line returning func",
+		"Typing '=>' at the end of a signature turns it into a one-line 'return'.",
+		"func square(x) =>   →   func square(x): return "))
+	e.append(DocEntry.new(TYPING, "Auto type-by-value",
+		"On leaving the line, an untyped/inferred var is rewritten to an explicit type from its value.",
+		"var v := Vector2(1, 2)   →   var v: Vector2 = Vector2(1, 2)"))
+	e.append(DocEntry.new(TYPING, "Vector abbreviations",
+		"'v2' + space → Vector2, 'v2i' → Vector2i (only as a standalone, non-naming token).",
+		"v2    →   Vector2\nv2i   →   Vector2i"))
+	e.append(DocEntry.new(TYPING, "String enums",
+		"'strenum Name: a, b, c' expands to a class_name holding prefixed StringName consts.",
+		"strenum Direction: north, south\n→ const north: StringName = &\"direction_north\""))
+	e.append(DocEntry.new(TYPING, "Auto spacing",
+		"After typing settles, assignment '=' and 'name: type' are normalized (comparison / ':=' / '=>' left alone).",
+		"var x=5   →   var x = 5"))
+
+	e.append(DocEntry.new(EDITOR, "Auto-save",
+		"Modified documents are written to disk ~1.5s after the last edit.",
+		"(automatic)"))
+	e.append(DocEntry.new(EDITOR, "Preview tabs",
+		"Single-click a file opens it in one reusable preview tab; double / middle-click opens a permanent tab.",
+		"click = preview   ·   double-click = keep"))
+	e.append(DocEntry.new(EDITOR, "Settings & shortcuts",
+		"Ctrl+, opens settings: toggle features, set font/tab size, and rebind any of these shortcuts.",
+		"Ctrl+,"))
+	e.append(DocEntry.new(EDITOR, "This docs panel",
+		"Alt+Home shows this panel; Esc hides it. Use the header buttons to dock it right or down and work alongside your tabs.",
+		"Alt+Home / Esc"))
+
+	return e

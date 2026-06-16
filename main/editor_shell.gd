@@ -13,6 +13,9 @@ var _tab_strip: TabStrip
 var _file_tree: ProjectFileTree
 var _status_bar: StatusBar
 var _editor_host: Control
+var _dock_host: Control                 # holds the editor host + the docs overlay (overlay/dock)
+var _docs_overlay: DocsOverlay
+var _docs_mode: DocsOverlay.Dock = DocsOverlay.Dock.OVERLAY
 var _open_file_dialog: FileDialog
 var _open_folder_dialog: FileDialog
 
@@ -218,10 +221,21 @@ func _build_ui() -> void:
 	_find_bar = FindBar.new()
 	right_vbox.add_child(_find_bar)
 
+	# The editor area and the docs overlay share a dock host: the docs panel overlays the editor or
+	# docks beside/below it (see _apply_docs_layout). Views are still added to _editor_host.
+	_dock_host = Control.new()
+	_dock_host.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_dock_host.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	right_vbox.add_child(_dock_host)
+
 	_editor_host = Control.new()
-	_editor_host.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	_editor_host.size_flags_horizontal = Control.SIZE_EXPAND_FILL
-	right_vbox.add_child(_editor_host)
+	_dock_host.add_child(_editor_host)
+
+	_docs_overlay = DocsOverlay.new()
+	_dock_host.add_child(_docs_overlay)  # added after the editor host → drawn on top in overlay mode
+	_docs_overlay.dock_requested.connect(_on_docs_dock)
+	_docs_overlay.close_requested.connect(_hide_docs)
+	_apply_docs_layout()
 
 	# Project-search results, docked at the bottom (hidden until Ctrl+Shift+F).
 	_search_panel = SearchPanel.new()
@@ -501,6 +515,11 @@ func _shortcut_input(event: InputEvent) -> void:
 	var key := event as InputEventKey
 	if not key.pressed or key.echo:
 		return
+	# Esc hides the docs panel when it's open (a fixed, non-rebindable behaviour).
+	if key.keycode == KEY_ESCAPE and _docs_overlay.visible:
+		_hide_docs()
+		get_viewport().set_input_as_handled()
+		return
 	var action := _shortcuts.match_action(key)
 	if action == &"":
 		return
@@ -533,6 +552,8 @@ func _dispatch_shortcut(action: StringName) -> void:
 			_apply_quick_fix()
 		ShortcutActions.SCAN_PROJECT:
 			_scan_runner.start()
+		ShortcutActions.TOGGLE_DOCS:
+			_toggle_docs()
 
 ## Ctrl+.: the context action. Collects every fix available at the caret (lint auto-fixes for the
 ## line + match-case fill) and applies it directly when there's exactly one, or pops a menu when
@@ -595,6 +616,61 @@ func _on_scan_finished() -> void:
 	_status_bar.set_scan_progress(0, 0)
 	_problems_panel.show_diagnostics(_diagnostics.all_diagnostics())
 	_problems_panel.open()
+
+# --- Docs overlay (Alt+Home / Esc) ------------------------------------------
+
+const _DOCS_DOCK_RATIO := 0.5
+
+func _toggle_docs() -> void:
+	if _docs_overlay.visible:
+		_hide_docs()
+	else:
+		_show_docs()
+
+func _show_docs() -> void:
+	_docs_overlay.visible = true
+	_apply_docs_layout()
+
+func _hide_docs() -> void:
+	_docs_overlay.visible = false
+	_apply_docs_layout()
+
+## A header dock button was pressed: re-place the panel (showing it if it was hidden).
+func _on_docs_dock(mode: DocsOverlay.Dock) -> void:
+	_docs_mode = mode
+	_docs_overlay.visible = true
+	_apply_docs_layout()
+
+## Lays out the editor host and the docs panel within the shared dock host. Hidden → editor fills;
+## overlay → docs covers the editor; right/down → editor shrinks and the panel takes the freed side.
+func _apply_docs_layout() -> void:
+	if _editor_host == null or _docs_overlay == null:
+		return
+	if not _docs_overlay.visible:
+		_set_anchors(_editor_host, 0.0, 0.0, 1.0, 1.0)
+		return
+	match _docs_mode:
+		DocsOverlay.Dock.RIGHT:
+			_set_anchors(_editor_host, 0.0, 0.0, _DOCS_DOCK_RATIO, 1.0)
+			_set_anchors(_docs_overlay, _DOCS_DOCK_RATIO, 0.0, 1.0, 1.0)
+		DocsOverlay.Dock.DOWN:
+			_set_anchors(_editor_host, 0.0, 0.0, 1.0, _DOCS_DOCK_RATIO)
+			_set_anchors(_docs_overlay, 0.0, _DOCS_DOCK_RATIO, 1.0, 1.0)
+		_:  # OVERLAY
+			_set_anchors(_editor_host, 0.0, 0.0, 1.0, 1.0)
+			_set_anchors(_docs_overlay, 0.0, 0.0, 1.0, 1.0)
+
+## Anchors a child to a fractional rect of its parent with zero offsets (a code-built Control needs
+## both anchors AND offsets set, or it stays 0×0 — see CLAUDE.md gotcha).
+func _set_anchors(control: Control, left: float, top: float, right: float, bottom: float) -> void:
+	control.anchor_left = left
+	control.anchor_top = top
+	control.anchor_right = right
+	control.anchor_bottom = bottom
+	control.offset_left = 0
+	control.offset_top = 0
+	control.offset_right = 0
+	control.offset_bottom = 0
 
 ## Generates `pass`-bodied case branches for every enum value missing from the match block at/around
 ## the caret (does nothing when not in a match-on-enum block or all cases are present).

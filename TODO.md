@@ -110,8 +110,12 @@ Whenever user types "-" following a ")" like in "func foo()", this should output
 
 Similar to get property in C#, I want a simple one-line returning func. For instance, in C# we can use "public int Square(int x) => x * x;". I wonder how we could do something similar in godot by following the mask principles described on the first items in this TODO file. The func could or not have parameters.
 
-# Overlay documentation panel
+# Overlay documentation panel  ✅ DONE (2026-06-16)
 
-I want a Overlay panel over the tabs describing and giving examples of all IDE code features. ALT + HOME to show, ESC button to hide.
-Also, internal buttons to move and dock the panel to right or down the main screen. to be able to work along opened tabs.
+~~I want a Overlay panel over the tabs describing and giving examples of all IDE code features. ALT + HOME to show, ESC button to hide.
+Also, internal buttons to move and dock the panel to right or down the main screen. to be able to work along opened tabs.~~
+
+Implemented: `Alt+Home` shows / `Esc` hides a docs panel listing every IDE feature with examples;
+header buttons dock it as a full **Overlay**, to the **right**, or **down** so you can work alongside
+open tabs. See the CLAUDE.md "DONE — Overlay documentation panel" entry for the architecture.
 
