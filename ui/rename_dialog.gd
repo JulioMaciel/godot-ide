@@ -1,5 +1,5 @@
 class_name RenameDialog
-extends Window
+extends PopupWindow
 ## Small modal to rename the symbol under the caret. Presentation only: validates the new
 ## identifier and emits `rename_confirmed`; the shell decides the scope + applies it.
 

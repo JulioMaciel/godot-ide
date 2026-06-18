@@ -1,5 +1,5 @@
 class_name SettingsPanel
-extends Window
+extends PopupWindow
 ## Settings & shortcuts dialog (dark, embedded). Toggles/numbers write to the `Settings`
 ## autoload; shortcut rows go through a ShortcutRegistry. Presentation only — it persists
 ## values and lets the shell react to Settings.settings_changed for live theme/tab updates.

@@ -1,5 +1,5 @@
 class_name ColorPickerDialog
-extends Window
+extends PopupWindow
 ## Small dark modal wrapping a ColorPicker, used to pick a syntax-colour override. Presentation only:
 ## emits `picked` on Apply; the shell stores it + rebuilds highlighters.
 

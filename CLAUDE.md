@@ -936,3 +936,16 @@ did nothing, and the only way to make a 2nd panel was middle-click, which felt l
   `accept_drop(global_pos, …)` call (deterministic, real production path), not via the simulated drop's
   landing point. (4) Moving a doc out can empty its source group → auto-collapse → the group is freed;
   don't hold a reference to a group across a move that might empty it.
+
+## DONE (2026-06-18) — fix: small modal dialogs not closing on Escape
+**Bug:** `RenameDialog`, `FileNameDialog`, `SettingsPanel`, `ColorPickerDialog` (all `extends Window`)
+did not close on Escape. **Root cause (confirmed via headless probe):** unlike `AcceptDialog`
+(`FileDialog`/`ConfirmationDialog`, used for Open File/Folder/Delete) and `PopupMenu` (the RMB/quick-fix
+menus), which both close on Escape natively, a plain `Window` has **no built-in Escape handling** —
+`close_requested` only fires on the OS close button, not Esc.
+**Fix:** new `ui/popup_window.gd` (`PopupWindow extends Window`) overrides `_input` to hide itself on
+Escape (only effective while `visible`, so it's a no-op for any other focused window); the four dialogs
+now `extends PopupWindow` instead of `extends Window`. Verified headless: each dialog opened alone closes
+on a real `push_input(KEY_ESCAPE)`. (A contrived test stacking two of these dialogs at once showed the
+backgrounded one doesn't regain focus to receive its own Escape — not a real scenario here, since none of
+these dialogs are opened from within another, but worth knowing if a future dialog nests one inside another.)

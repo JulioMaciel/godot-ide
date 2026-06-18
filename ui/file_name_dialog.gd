@@ -1,5 +1,5 @@
 class_name FileNameDialog
-extends Window
+extends PopupWindow
 ## Small modal prompting for a file base name (no extension/slashes), reused for Rename and New File.
 ## Presentation only: validates the name and emits `submitted`; the shell appends `.gd` and acts.
 
