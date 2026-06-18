@@ -51,10 +51,33 @@ func refresh_file(path: String, text: String) -> void:
 func project_class_names() -> PackedStringArray:
 	return _project_index.class_names()
 
+## Project classes that are generated string-enum holders (for dedicated strenum colouring).
+func strenum_class_names() -> PackedStringArray:
+	return _project_index.strenum_names()
+
 ## True when `name` is a project `class_name` (a global, uniquely-named symbol — safe to
 ## rename project-wide). Used by F2 to choose project-wide vs current-file scope.
 func is_project_class(name: String) -> bool:
 	return not _project_index.path_of(name).is_empty()
+
+## Kinds the editor context menu cares about (drives which colour targets / convert actions show).
+enum TokenCategory { IDENTIFIER, BUILTIN_TYPE, NUMERIC_TYPE, USER_CLASS, TRAIT, ENUM }
+
+## Classifies the identifier under the caret. `trait_names` is supplied by the shell (the engine has
+## no trait index). Returns {name, category} — name "" when there's no identifier there.
+func classify_token(text: String, line: int, column: int, trait_names: PackedStringArray) -> Dictionary:
+	var name := symbol_at(text, line, column)
+	var category := TokenCategory.IDENTIFIER
+	if not name.is_empty():
+		if name in GdScriptLexicon.BUILTIN_TYPES:
+			category = TokenCategory.NUMERIC_TYPE if (name == "int" or name == "float") else TokenCategory.BUILTIN_TYPE
+		elif name in trait_names:
+			category = TokenCategory.TRAIT
+		elif DocumentScanner.enum_values(text).has(name):
+			category = TokenCategory.ENUM
+		elif is_project_class(name):
+			category = TokenCategory.USER_CLASS
+	return {name = name, category = category}
 
 ## The identifier under/adjacent to the caret (for rename / go-to). "" when none.
 func symbol_at(text: String, line: int, column: int) -> String:

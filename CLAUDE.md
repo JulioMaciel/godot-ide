@@ -804,3 +804,135 @@ tabs. SRP split (pure data → presentation → shell placement):
 - Verified e2e (real Alt+Home/Esc via `push_input`): starts hidden, Alt+Home shows + lays out
   (1048×714, non-zero), Dock →/↓ split 50/50, Overlay restores full rect, Esc hides + restores the
   editor; snapshot confirmed the rendered panel. Parse-check clean; throwaways removed.
+
+## DONE (2026-06-16) — UI/UX & editor-customization batch (9 TODO features; multi-panel deferred)
+A 3-phase batch of TODO.md UX items. Multi-panel split view stays deferred (its own plan); the
+filesystem autoresize-on-scrollbar-midclick is deferred (lower priority).
+
+**Phase A — cleanups.** Removed the status-bar "Autocomplete" label (`StatusBar`). Tabs: no X button
+(`tab_close_display_policy = CLOSE_BUTTON_SHOW_NEVER`, middle-click still closes); `.gd` hidden via new
+`EditorDocument.display_name()` (basename) in tab titles + `ProjectFileTree` leaf text (metadata keeps
+the real path). Problems panel **auto-hides** when it was auto-opened and all diagnostics clear
+(`EditorShell._problems_auto`; a manual Ctrl+Shift+M / scan open opts out).
+
+**Phase B — tabs & filesystem.**
+- **Tab RMB menu** (`ui/tab_context_menu.gd`): Pin/Unpin + Close / Close Others / Close to the Right /
+  Close All. Pin = `TabStrip._pinned` (📌 marker, excluded from bulk-close). `TabStrip` exposes
+  `is_pinned`/`set_pinned`/`ordered_paths`/`paths_to_right`; the shell drives closes via `DocumentStore`.
+- **Ribbon** moved into a left VBox above the file tree, icon-only glyph buttons (📁 Open Folder / 💾 Save
+  / ⚙ Settings); **Open File button dropped** (Ctrl+O still works). Frees the strip over the tabs.
+- **File tree rainbow**: `ProjectFileTree._DEPTH_COLORS` per-depth `set_custom_color` (+ `v_separation`).
+- **Explorer tools** (`ProjectFileTree`): drag-drop move (`_get_drag_data`/`_can_drop_data`/`_drop_data`
+  → `file_move_requested`) and an RMB file menu (`ui/file_context_menu.gd`) Open/Rename/Delete/New File.
+  Rename/New use `ui/file_name_dialog.gd`. The shell does disk ops (`DirAccess.rename_absolute`/
+  `remove_absolute`, `FileAccess`) + keeps an open tab in sync (persist if dirty → close → reopen at the
+  new path) + `_reindex_project()` (engine `set_project` + trait `build` + tree refresh). **RMB on a file
+  is now the context menu** (was FOCUS_OR_OPEN; open stays on left=preview / double / middle=new tab).
+
+**Phase C — editor intelligence & colours.**
+- **New-line sugar** (`features/new_line_sugar.gd`, pure + `CodeEditorView._expand_new_line_sugar` first
+  in `_apply_typing_fixes`): on a line whose only content is the prefix (indent allowed, caret at end), a
+  curated table expands `v→var `, `co→const `, `cl→class `, `f→func ():` (caret before `(`), … Gated by
+  `editor/newline_sugar` (default on). Trade-off: single-letter triggers win over identifiers starting the
+  same on a fresh line — intended per the chosen "auto-expand on unique match".
+- **Syntax-colour customization** (the "full picker + persistence"): `core/syntax_color_store.gd` (static,
+  Settings section `syntax_colors`, hex values; ids `type:NAME`/`name:NAME` + `cat:numeric`/`cat:user_class`/
+  `cat:trait`) → `theme/syntax_colors.gd` resolver (per-name → category → `ThemeProvider` default). The
+  highlighter factory now asks `SyntaxColors` for type/class/enum/trait colours (added a `trait_names`
+  param; the shell bundles them in `_make_highlighter`). `ui/editor_context_menu.gd` (RMB, built from
+  `CompletionEngine.classify_token` → builtin/numeric/user-class/enum/trait) offers nav + "Set colour: …"
+  (specific + category + reset) → `ui/color_picker_dialog.gd` → store + `_rebuild_highlighters()`.
+- **Enum ⇄ strenum convert** (`features/enum_strenum_convert.gd`, pure): `to_strenum`/`to_enum`; menu
+  offers it on an `enum` token / a `strenum` line. Limit: a `strenum` ultimately expands to a standalone
+  `class_name` holder, so converting an enum nested in a class yields sugar that only fully makes sense at
+  file scope (documented in the helper).
+- **Verified**: unit (`NewLineSugar` table+caret, `EnumStrenumConvert` round-trip, `classify_token`
+  categories) + e2e through the real shell (file create/rename/move/delete with tab-follow + pin survives
+  Close All; a colour override recolours `int` then resets; typing `f` on an empty line → `func ():`;
+  enum→strenum rewrite). Snapshots confirmed the ribbon + rainbow tree + 📌 pin. Parse-checks clean;
+  throwaways removed.
+- **GOTCHA**: `RMB` is handled in `CodeEditorView._gui_input` (mouse branch added before the key branch);
+  `context_menu_enabled = false` disables CodeEdit's built-in cut/copy/paste menu in favour of ours.
+  Pass `Array[String]` (not `PackedStringArray`) when a helper appends to a labels list by reference —
+  packed arrays are copy-on-write and the appends may not propagate to the caller.
+
+### DONE (2026-06-17) — deferred extras: file-panel autosize + bulk colour categories
+- **Autosize the file panel** (`ProjectFileTree`): mid-click the vertical scrollbar → `autosize_requested(width)`;
+  `_content_width()` measures the widest *visible* row (collapsed groups excluded, indentation included).
+  The shell sets `_main_split.split_offset` (clamped 140–600). The Tree's VScrollBar has no public getter,
+  so it's found among internal children (`get_children(true)` → first `VScrollBar`).
+- **Bulk colour categories**: `SyntaxColorStore` gained `CAT_KEYWORD/MEMBER/NUMBER/FUNCTION` (+ existing
+  `CAT_NUMERIC/USER_CLASS/TRAIT/STRENUM`) and `clear_all()` (via new `Settings.erase_section`). `SyntaxColors`
+  gained `keyword/member/number/function/strenum_color()`; the highlighter factory now resolves its global
+  colours (number/function/member/keyword, enum-value, const) and a new **`strenum_names`** param through
+  them. Strenum holders are detected by the expander's signature — `DocumentScanner.is_string_enum_holder`
+  (`const all: Array[StringName] = …`) → `ProjectClassIndex._strenum` → `CompletionEngine.strenum_class_names`
+  → shell `_make_highlighter` (added *after* project classes so the strenum colour wins). The editor RMB menu
+  now has an **"Editor colours" submenu** (`EditorContextMenu._build_bulk_submenu`) with all bulk categories +
+  "Reset all custom colours" → shell `_on_bulk_color` (empty id = `clear_all`).
+- Verified e2e: autosize width measured + split offset follows; a strenum holder is detected and recoloured
+  via the bulk category; "all keywords" recolours `func`; reset-all restores every default. Parse-check clean.
+
+## DONE (2026-06-17) — Multi-panel split editor groups (VSCode-style)
+Reworked the single-editor model into **arbitrary N nestable split groups**; **one document lives in
+exactly one group** (move semantics — no duplicate-open, no two-view sync). Built in 4 de-risking phases.
+- **`ui/editor_group.gd`** (`EditorGroup`, VBox leaf): owns its own `DocumentStore` + `TabStrip` +
+  editor-host + `views`/`active_view`/`preview_path`. Also the **drop target** for a dragged tab
+  (`_can_drop_data`/`_drop_data` → `tab_dropped(group, path, Edge)`; `_edge_at` = outer-quarter bands).
+- **`features/editor_group_tree.gd`** (`EditorGroupTree`): a binary tree of nested H/V `SplitContainer`s
+  with `EditorGroup` leaves inside one `holder()` Control. `split(group, use_hsplit, after)` /
+  `remove(group)` (collapse → promote sibling) / `group_of(path)` / `group_count`. Emits `group_created`.
+- **Shell = coordinator.** The big win: `_active_group.active_view` IS the focused view, so the ~118
+  feature references (find/diagnostics/quick-fix/completion/rename/colour) were **mechanically rerouted**
+  (MP1, behaviour-neutral) and didn't each need rethinking. Lifecycle handlers are per-group
+  (`_register_group` binds each group's store/tab signals); focus routes `_active_group` via
+  `view.focus_entered` + tab activation. Cross-group helpers `_doc_anywhere`/`_view_anywhere`/`_focus_path`/
+  `_all_views`/`_tree.group_of` replace the old single-`_views` lookups (open-anywhere → focus there;
+  autosave/highlighter-rebuild/tab-size/session iterate all groups).
+- **Triggers:** middle-click a tree file → `ProjectFileTree.Mode.SPLIT` → `_open_in_other_group` (splits
+  side-by-side on first use). Drag a tab (`TabStrip._get_drag_data` → `{tab_path}`; native rearrange
+  disabled) onto a group → `_on_tab_dropped`: edge → `_tree.split` + `_move_doc`; centre → `_move_doc`.
+  `_move_doc` adopts the **same `EditorDocument` object** (`DocumentStore.adopt`) so text + dirty + caret
+  survive the move.
+- **Session (MP4):** `SessionStore` now persists a **layout tree** (LK_* keys: leaf {files,active} / split
+  {h,offset,children[2]}) via `_capture_layout`/`_restore_layout`; back-compat — a legacy flat session (or
+  none) restores into the single root group.
+- **GOTCHA:** the docs overlay / dock-host must anchor `_tree.holder()` (the dock-host child), **not** the
+  active group — anchoring the group left the holder unsized → 0-height blank editors after a collapse.
+  `_apply_docs_layout` anchors the holder.
+- **Verified per phase** (headless + e2e): MP1 parity (open/close/pin/save/diag/find/docs) matched the old
+  single-group behaviour; MP2 split/move(caret-preserving)/collapse/`group_of` + side-by-side render;
+  MP3 edge-drop split + centre-move + mid-click-other-panel (both groups render, snapshot of two panes);
+  MP4 a saved split restored by a fresh shell into two groups. Parse-checks clean; throwaways removed.
+- **Known limits / next:** within-strip tab **reorder** by drag was dropped (custom drag replaced native
+  rearrange); a visible drop-zone highlight during a drag isn't drawn yet (the edge logic is positional).
+
+### DONE (2026-06-17) — drag-and-drop a tab into another/new panel (the real bug behind "capped at 2")
+**The feature was wired but never fired in the running app.** Godot's drop search climbs the Control
+parent chain from the topmost hit control but **stops at the first control whose `mouse_filter == STOP`**
+(confirmed by source + a probe: `CodeEdit`, `TabBar`, and a plain `Control` all default to `STOP`; only
+`Container`-derived nodes like `VBoxContainer` default to `PASS`). The `EditorGroup` (a VBoxContainer)
+had the only `_can_drop_data`/`_drop_data`, but the `CodeEdit` filling its editor area (and the `TabBar`)
+sat on top with `STOP`, so the search was swallowed there and **never reached the group** — dropping a tab
+did nothing, and the only way to make a 2nd panel was middle-click, which felt like a 2-panel cap.
+- **Fix (SRP, signals not direct calls):** `CodeEditorView` and `TabStrip` now implement their **own**
+  `_can_drop_data`/`_drop_data` (they ARE the STOP control the search hits) and forward the drop up as a
+  global position via signals — `CodeEditorView.drop_received` → shell `_on_view_drop_received` →
+  `EditorGroup.accept_drop(global_pos, path)` (maps global→group-local, resolves the edge-quarter, emits
+  `tab_dropped`); `TabStrip.drop_forwarded` → `EditorGroup._on_tab_strip_drop` (always `Edge.CENTER` —
+  dropping on a tab row = move in, never split). `editor_host.mouse_filter = IGNORE` so a drop over an
+  empty host (no active view) bubbles to the group's own overrides. Edge→split in the shell:
+  LEFT/RIGHT → HSplit (side-by-side), TOP/BOTTOM → VSplit (stacked), RIGHT/BOTTOM = new group after.
+- **Verified** through Godot's REAL input pipeline (`Viewport.push_input`): a genuine press→motion→release
+  drag now reaches `_get_drag_data` → `_can_drop_data` → `_drop_data` → `accept_drop` → split (the exact
+  path that used to be swallowed), plus a direct-`accept_drop` test for the edge→orientation math
+  (RIGHT→HSplit, BOTTOM→VSplit, CENTER→move) and middle-click→other-panel. N>2 confirmed (2→3→4 groups).
+- **GOTCHA (drag/drop e2e):** (1) `InputEventMouseMotion.relative` MUST be set on each simulated motion —
+  drag detection accumulates `relative` against a threshold; absolute position alone never starts a drag,
+  so `_get_drag_data` never fires. (2) Headless defaults to a **64×64 viewport** → set
+  `get_window().size` to a real size or drop targets land off-screen. (3) The drop **position** is
+  unreliable headless: the DummyDisplayServer pins the live mouse to `(0,0)`, so a simulated drop always
+  lands at the origin regardless of the release event — verify *which* edge/target via a direct
+  `accept_drop(global_pos, …)` call (deterministic, real production path), not via the simulated drop's
+  landing point. (4) Moving a doc out can empty its source group → auto-collapse → the group is freed;
+  don't hold a reference to a group across a move that might empty it.

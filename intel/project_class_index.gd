@@ -5,12 +5,21 @@ extends RefCounted
 
 var _path_by_name: Dictionary[String, String] = {}
 var _base_by_name: Dictionary[String, String] = {}
+var _strenum: Dictionary[String, bool] = {}     # class names that are string-enum holders
 
 func build(root_dir: String) -> void:
 	_path_by_name.clear()
 	_base_by_name.clear()
+	_strenum.clear()
 	if not root_dir.is_empty() and DirAccess.dir_exists_absolute(root_dir):
 		_scan_dir(root_dir)
+
+## Class names that are generated string-enum holders (a subset of class_names()).
+func strenum_names() -> PackedStringArray:
+	var result := PackedStringArray()
+	for name_str in _strenum:
+		result.append(name_str)
+	return result
 
 func class_names() -> PackedStringArray:
 	var result := PackedStringArray()
@@ -36,10 +45,13 @@ func update_file(path: String, text: String) -> void:
 	for name_str in stale:
 		_path_by_name.erase(name_str)
 		_base_by_name.erase(name_str)
+		_strenum.erase(name_str)
 	var declared := DocumentScanner.declared_class_name(text)
 	if not declared.is_empty():
 		_path_by_name[declared] = path
 		_base_by_name[declared] = DocumentScanner.extends_base(text)
+		if DocumentScanner.is_string_enum_holder(text):
+			_strenum[declared] = true
 
 func _scan_dir(dir_path: String) -> void:
 	var dir := DirAccess.open(dir_path)
@@ -68,3 +80,5 @@ func _scan_file(path: String) -> void:
 		return
 	_path_by_name[declared] = path
 	_base_by_name[declared] = DocumentScanner.extends_base(text)
+	if DocumentScanner.is_string_enum_holder(text):
+		_strenum[declared] = true

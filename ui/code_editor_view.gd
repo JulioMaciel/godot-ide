@@ -9,6 +9,8 @@ signal caret_moved(doc: EditorDocument, line: int, column: int)
 signal line_left(view: CodeEditorView, line_index: int)
 signal trait_import_requested(view: CodeEditorView)
 signal trait_expand_requested(view: CodeEditorView, trait_name: String)
+signal context_menu_requested(line: int, column: int, screen_pos: Vector2)
+signal drop_received(global_pos: Vector2, path: String)
 
 var document: EditorDocument
 
@@ -71,6 +73,7 @@ func _configure(highlighter: CodeHighlighter, tab_size: int) -> void:
 	indent_automatic = true
 	auto_brace_completion_enabled = true
 	code_completion_enabled = true
+	context_menu_enabled = false  # replaced by our context-aware menu (RMB → context_menu_requested)
 	# Chars that open an empty-word popup (CodeEdit only shows an empty-word popup
 	# when the char before the caret is one of these): member `.`, type hint `:`,
 	# assignment `=`, call `(`.
@@ -94,7 +97,23 @@ func _configure(highlighter: CodeHighlighter, tab_size: int) -> void:
 	add_theme_color_override(&"current_line_color", ThemeProvider.CURRENT_LINE)
 	add_theme_color_override(&"line_number_color", ThemeProvider.FG_DIM)
 
+## Drop target for a tab dragged onto the editing area (CodeEdit otherwise swallows the drop search
+## at its own mouse_filter STOP before it ever reaches the owning EditorGroup ancestor — see
+## `EditorGroup.accept_drop`, which this forwards to via the shell).
+func _can_drop_data(_at_position: Vector2, data: Variant) -> bool:
+	return data is Dictionary and data.has(TabStrip.DRAG_TAB_KEY)
+
+func _drop_data(at_position: Vector2, data: Variant) -> void:
+	drop_received.emit(get_global_transform() * at_position, data[TabStrip.DRAG_TAB_KEY])
+
 func _gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton:
+		var mb := event as InputEventMouseButton
+		if mb.pressed and mb.button_index == MOUSE_BUTTON_RIGHT:
+			var at := get_line_column_at_pos(mb.position)
+			context_menu_requested.emit(at.y, at.x, get_global_transform() * mb.position)
+			accept_event()
+		return
 	if not (event is InputEventKey):
 		return
 	var key := event as InputEventKey
@@ -238,6 +257,8 @@ func _on_text_changed() -> void:
 ## (so completion should not be requested this change). `func name ` -> `name()` with
 ## the caret between the parens; otherwise collapse a just-typed mid-line double space.
 func _apply_typing_fixes() -> bool:
+	if _expand_new_line_sugar():
+		return true
 	if _expand_oneline_func():
 		return true
 	if _complete_func_parens():
@@ -256,6 +277,33 @@ func _apply_typing_fixes() -> bool:
 		return true
 	_collapse_double_space()
 	return false
+
+## On an otherwise-empty line, expands a typed keyword prefix (v→`var `, f→`func ():`, …) the moment
+## it uniquely matches, placing the caret where the user continues typing. Fires only when the line's
+## sole content is the prefix and the caret sits at its end. Gated by `editor/newline_sugar`.
+func _expand_new_line_sugar() -> bool:
+	if not Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.NEWLINE_SUGAR, true):
+		return false
+	var line := get_caret_line()
+	var column := get_caret_column()
+	var line_text := get_line(line)
+	if column != line_text.length():
+		return false  # only at the end of the line
+	var indent := line_text.substr(0, line_text.length() - line_text.strip_edges(true, false).length())
+	var prefix := line_text.substr(indent.length())
+	var result := NewLineSugar.expand(prefix)
+	if result.is_empty():
+		return false
+	var expansion: String = result.text
+	var caret_offset: int = result.caret
+	_suppress_text_signal = true
+	remove_text(line, indent.length(), line, line_text.length())
+	set_caret_line(line)
+	set_caret_column(indent.length())
+	insert_text_at_caret(expansion)
+	set_caret_column(indent.length() + caret_offset)
+	_suppress_text_signal = false
+	return true
 
 ## Typing `=>` at the end of a function signature expands it to a one-line body:
 ## `func square(x) => x * x` -> `func square(x): return x * x` (caret after `return `).

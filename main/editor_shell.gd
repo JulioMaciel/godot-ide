@@ -8,20 +8,24 @@ const DEFAULT_TAB_SIZE := 4
 const DEFAULT_PROJECT_DIR := "C:/Users/User/Documents/Godot/stronghold"
 static var _CARET_MARK := char(0xFFFF)  # transient caret sentinel for line re-spacing
 
-var _store: DocumentStore
-var _tab_strip: TabStrip
+var _tree: EditorGroupTree              # the split layout (N nestable editor groups)
+var _active_group: EditorGroup          # the focused editor group; `.active_view` = the focused view
+var _context_group: EditorGroup         # the group whose tab menu is currently open
+var _tab_menu: TabContextMenu
 var _file_tree: ProjectFileTree
+var _main_split: HSplitContainer        # left (file panel) | right (editor); autosize sets its offset
+var _file_menu: FileContextMenu
+var _file_name_dialog: FileNameDialog
+var _delete_dialog: ConfirmationDialog
+var _pending_file_path: String = ""
+var _pending_file_action: FileContextMenu.Action = FileContextMenu.Action.OPEN
 var _status_bar: StatusBar
-var _editor_host: Control
-var _dock_host: Control                 # holds the editor host + the docs overlay (overlay/dock)
+var _dock_host: Control                 # holds the editor group(s) + the docs overlay (overlay/dock)
 var _docs_overlay: DocsOverlay
 var _docs_mode: DocsOverlay.Dock = DocsOverlay.Dock.OVERLAY
 var _open_file_dialog: FileDialog
 var _open_folder_dialog: FileDialog
-
-var _views: Dictionary[String, CodeEditorView] = {}
-var _active_view: CodeEditorView = null
-var _preview_path: String = ""  # the single reusable "preview" tab (left-click), or ""
+var _show_hidden_button: Button
 
 var _engine: CompletionEngine
 var _completion: CompletionController
@@ -32,9 +36,13 @@ var _trait: TraitController
 var _checker: GdScriptChecker
 var _diagnostics: DiagnosticsController
 var _problems_panel: ProblemsPanel
+var _problems_auto: bool = false        # the panel is open because diagnostics auto-opened it
 var _quick_fix_menu: QuickFixMenu
 var _quick_fix_options: Array[QuickFixOption] = []
 var _scan_runner: ProjectDiagnosticsRunner
+var _editor_menu: EditorContextMenu
+var _color_dialog: ColorPickerDialog
+var _pending_color_id: StringName = &""
 
 var _shortcuts: ShortcutRegistry
 var _settings_panel: SettingsPanel
@@ -53,7 +61,6 @@ var _restoring: bool = false
 func _ready() -> void:
 	DebugLog.set_enabled(Settings.get_bool(SettingsKeys.SECTION_DEBUG, SettingsKeys.LOG_ENABLED, true))
 	get_tree().set_auto_accept_quit(false)
-	_store = DocumentStore.new()
 	_apply_theme()
 	_build_ui()
 	_setup_shortcuts()
@@ -92,7 +99,7 @@ func _setup_autoformat() -> void:
 func _setup_find() -> void:
 	_find = FindController.new()
 	add_child(_find)
-	_find.setup(_find_bar, func() -> CodeEditorView: return _active_view)
+	_find.setup(_find_bar, func() -> CodeEditorView: return _active_group.active_view)
 
 func _setup_search() -> void:
 	_search = SearchController.new()
@@ -112,9 +119,9 @@ func _project_gd_files() -> PackedStringArray:
 ## Applies a trait-synced rewrite to an OPEN tab (keeps caret, persists). Returns false when
 ## the file isn't open, so the controller writes it to disk instead.
 func _apply_trait_open(path: String, text: String) -> bool:
-	if not _views.has(path):
+	var view := _view_anywhere(path)
+	if view == null:
 		return false
-	var view: CodeEditorView = _views[path]
 	view.set_document_text(text, view.get_caret_line(), view.get_caret_column())
 	_persist(view.document)
 	return true
@@ -149,22 +156,30 @@ func _diag_exe() -> String:
 	var configured := Settings.get_string(SettingsKeys.SECTION_EDITOR, SettingsKeys.DIAGNOSTICS_EXE, "")
 	return configured if not configured.is_empty() else OS.get_executable_path()
 
-## A file's diagnostics changed: repaint its open view's inline marks and rebuild the panel.
+## A file's diagnostics changed: repaint its open view's inline marks and rebuild the panel. The
+## panel auto-opens when problems appear and auto-hides once they're all cleared — but only if it
+## was auto-opened (a manual open via Ctrl+Shift+M / a scan keeps it visible; see `_problems_auto`).
 func _on_file_diagnostics(path: String, diagnostics: Array[Diagnostic]) -> void:
-	if _views.has(path):
-		_views[path].apply_diagnostics(diagnostics)
+	var view := _view_anywhere(path)
+	if view != null:
+		view.apply_diagnostics(diagnostics)
 	_problems_panel.show_diagnostics(_diagnostics.all_diagnostics())
-	if not diagnostics.is_empty():
-		_problems_panel.open()
+	if not _diagnostics.all_diagnostics().is_empty():
+		if not _problems_panel.is_open():
+			_problems_panel.open()
+			_problems_auto = true
+	elif _problems_auto:
+		_problems_panel.close()
+		_problems_auto = false
 
 ## Re-spaces the active line after typing settles. A marker tracks the caret across the
 ## rewrite (SpacingFormatter only adds/removes spaces, so the marker survives positionally).
 func _format_active_line() -> void:
-	if _active_view == null:
+	if _active_group.active_view == null:
 		return
-	var line := _active_view.get_caret_line()
-	var col := _active_view.get_caret_column()
-	var original := _active_view.get_line(line)
+	var line := _active_group.active_view.get_caret_line()
+	var col := _active_group.active_view.get_caret_column()
+	var original := _active_group.active_view.get_line(line)
 	if col < 0 or col > original.length():
 		return
 	var marked := original.substr(0, col) + _CARET_MARK + original.substr(col)
@@ -173,7 +188,7 @@ func _format_active_line() -> void:
 	if clean == original:
 		return
 	var new_col := formatted.find(_CARET_MARK)
-	_active_view.apply_formatted_line(line, clean, new_col if new_col >= 0 else col)
+	_active_group.active_view.apply_formatted_line(line, clean, new_col if new_col >= 0 else col)
 
 func _notification(what: int) -> void:
 	if what == NOTIFICATION_WM_CLOSE_REQUEST:
@@ -198,41 +213,48 @@ func _build_ui() -> void:
 	root_vbox.add_theme_constant_override(&"separation", 0)
 	add_child(root_vbox)
 
-	root_vbox.add_child(_build_toolbar())
-
 	var split := HSplitContainer.new()
 	split.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	split.split_offset = 220
 	root_vbox.add_child(split)
+	_main_split = split
+
+	# Left column: the icon ribbon sits above the file tree (frees the old strip over the tabs).
+	var left := VBoxContainer.new()
+	left.add_theme_constant_override(&"separation", 0)
+	split.add_child(left)
+	left.add_child(_build_ribbon())
 
 	_file_tree = ProjectFileTree.new()
+	_file_tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_file_tree.custom_minimum_size = Vector2(180, 0)
-	split.add_child(_file_tree)
+	left.add_child(_file_tree)
+	_file_tree.set_show_hidden(_show_hidden_button.button_pressed)
 
 	var right_vbox := VBoxContainer.new()
 	right_vbox.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	right_vbox.add_theme_constant_override(&"separation", 0)
 	split.add_child(right_vbox)
 
-	_tab_strip = TabStrip.new()
-	right_vbox.add_child(_tab_strip)
-
 	# Docked find bar (hidden until Ctrl+F); the VBox sizes it to its content.
 	_find_bar = FindBar.new()
 	right_vbox.add_child(_find_bar)
 
-	# The editor area and the docs overlay share a dock host: the docs panel overlays the editor or
-	# docks beside/below it (see _apply_docs_layout). Views are still added to _editor_host.
+	# The editor group(s) and the docs overlay share a dock host: the docs panel overlays the group or
+	# docks beside/below it (see _apply_docs_layout). Each group owns its tab strip + view host.
 	_dock_host = Control.new()
 	_dock_host.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_dock_host.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	right_vbox.add_child(_dock_host)
 
-	_editor_host = Control.new()
-	_dock_host.add_child(_editor_host)
+	_tree = EditorGroupTree.new()
+	add_child(_tree)
+	_tree.group_created.connect(_register_group)
+	_dock_host.add_child(_tree.holder())
+	_active_group = _tree.create_root()
 
 	_docs_overlay = DocsOverlay.new()
-	_dock_host.add_child(_docs_overlay)  # added after the editor host → drawn on top in overlay mode
+	_dock_host.add_child(_docs_overlay)  # added after the group tree → drawn on top in overlay mode
 	_docs_overlay.dock_requested.connect(_on_docs_dock)
 	_docs_overlay.close_requested.connect(_hide_docs)
 	_apply_docs_layout()
@@ -255,23 +277,49 @@ func _build_ui() -> void:
 	_open_folder_dialog = _make_file_dialog(FileDialog.FILE_MODE_OPEN_DIR)
 	add_child(_open_folder_dialog)
 
-func _build_toolbar() -> Control:
+## Minimal icon ribbon for the top of the file panel: Open Folder, Save, a show-hidden toggle,
+## Settings (Open File is dropped — Ctrl+O still works). Glyph buttons (no runtime icon library),
+## tooltips spell them out.
+func _build_ribbon() -> Control:
 	var bar := HBoxContainer.new()
-	bar.add_child(_make_button("Open Folder", func() -> void: _open_folder_dialog.popup_centered(Vector2i(900, 600))))
-	bar.add_child(_make_button("Open File", func() -> void: _open_file_dialog.popup_centered(Vector2i(900, 600))))
-	bar.add_child(_make_button("Save", _save_active))
+	bar.add_theme_constant_override(&"separation", 2)
+	bar.add_child(_make_icon_button("📁", "Open Folder", func() -> void: _open_folder_dialog.popup_centered(Vector2i(900, 600))))
+	bar.add_child(_make_icon_button("💾", "Save", _save_active))
 	var spacer := Control.new()
 	spacer.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	bar.add_child(spacer)
-	bar.add_child(_make_button("Settings", _open_settings))
+	_show_hidden_button = _make_toggle_button("🙈", "Show hidden files/folders", _on_show_hidden_toggled)
+	# set_pressed_no_signal: setting `button_pressed` directly would emit `toggled` synchronously,
+	# which would fire before `_file_tree` exists (built right after the ribbon).
+	_show_hidden_button.set_pressed_no_signal(Settings.get_bool(SettingsKeys.SECTION_FILE_TREE, SettingsKeys.SHOW_HIDDEN_FILES, false))
+	bar.add_child(_show_hidden_button)
+	bar.add_child(_make_icon_button("⚙", "Settings", _open_settings))
 	return bar
 
-func _make_button(label: String, on_pressed: Callable) -> Button:
+func _make_icon_button(glyph: String, tooltip: String, on_pressed: Callable) -> Button:
 	var button := Button.new()
-	button.text = label
+	button.text = glyph
+	button.tooltip_text = tooltip
+	button.flat = true
 	button.focus_mode = Control.FOCUS_NONE
 	button.pressed.connect(on_pressed)
 	return button
+
+func _make_toggle_button(glyph: String, tooltip: String, on_toggled: Callable) -> Button:
+	var button := Button.new()
+	button.text = glyph
+	button.tooltip_text = tooltip
+	button.flat = true
+	button.toggle_mode = true
+	button.focus_mode = Control.FOCUS_NONE
+	button.toggled.connect(on_toggled)
+	return button
+
+## Ignores the hidden-paths filter entirely so every file/folder shows (dimmed if individually
+## hidden) — the escape hatch for the per-item Hide action in the context menu.
+func _on_show_hidden_toggled(pressed: bool) -> void:
+	Settings.set_bool(SettingsKeys.SECTION_FILE_TREE, SettingsKeys.SHOW_HIDDEN_FILES, pressed)
+	_file_tree.set_show_hidden(pressed)
 
 func _make_file_dialog(mode: FileDialog.FileMode) -> FileDialog:
 	var dialog := FileDialog.new()
@@ -283,15 +331,32 @@ func _make_file_dialog(mode: FileDialog.FileMode) -> FileDialog:
 # --- Wiring -----------------------------------------------------------------
 
 func _wire() -> void:
-	_store.document_opened.connect(_on_document_opened)
-	_store.document_closed.connect(_on_document_closed)
-	_store.active_document_changed.connect(_on_active_changed)
-	_store.document_modified.connect(_tab_strip.update_modified)
-
-	_tab_strip.tab_activated.connect(_store.set_active)
-	_tab_strip.tab_close_requested.connect(_on_tab_close_requested)
+	# Editor-group signals are wired per group via `_register_group` (driven by `_tree.group_created`,
+	# including the root group built in `_build_ui`).
+	_tab_menu = TabContextMenu.new()
+	add_child(_tab_menu)
+	_tab_menu.action_chosen.connect(_on_tab_action)
+	_editor_menu = EditorContextMenu.new()
+	add_child(_editor_menu)
+	_editor_menu.bulk_chosen.connect(_on_bulk_color)
+	_color_dialog = ColorPickerDialog.new()
+	add_child(_color_dialog)
+	_color_dialog.picked.connect(_on_color_picked)
 
 	_file_tree.file_requested.connect(_on_file_requested)
+	_file_tree.file_context_requested.connect(_on_file_context)
+	_file_tree.file_move_requested.connect(_move_file)
+	_file_tree.autosize_requested.connect(_on_tree_autosize)
+	_file_menu = FileContextMenu.new()
+	add_child(_file_menu)
+	_file_menu.action_chosen.connect(_on_file_action)
+	_file_name_dialog = FileNameDialog.new()
+	add_child(_file_name_dialog)
+	_file_name_dialog.submitted.connect(_on_file_name_submitted)
+	_delete_dialog = ConfirmationDialog.new()
+	_delete_dialog.title = "Delete File"
+	add_child(_delete_dialog)
+	_delete_dialog.confirmed.connect(_on_delete_confirmed)
 	_open_file_dialog.file_selected.connect(_open_path)
 	_open_folder_dialog.dir_selected.connect(_on_folder_selected)
 
@@ -302,64 +367,166 @@ func _setup_intel() -> void:
 	_engine.set_project(DEFAULT_PROJECT_DIR)
 	_completion = CompletionController.new(_engine)
 	_auto_type = AutoTypeController.new(_engine)
-	_status_bar.set_intel_ready(true)
 
 ## Lets the completion engine read live (unsaved) text from open tabs; "" means
 ## the file is not open, so the engine falls back to disk.
 func _provide_document_text(path: String) -> String:
-	var doc := _store.get_document(path)
+	var doc := _doc_anywhere(path)
 	return doc.text if doc != null else ""
 
-# --- Store reactions --------------------------------------------------------
+# --- Editor groups ----------------------------------------------------------
 
-func _on_document_opened(doc: EditorDocument) -> void:
+## Wires one editor group's store + tab signals to the shell handlers (each bound with the group, so
+## handlers know which group fired). Called for every group the tree creates (root + splits).
+func _register_group(group: EditorGroup) -> void:
+	group.store.document_opened.connect(_on_document_opened.bind(group))
+	group.store.document_closed.connect(_on_document_closed.bind(group))
+	group.store.active_document_changed.connect(_on_active_changed.bind(group))
+	group.store.document_modified.connect(group.tab_strip.update_modified)
+	group.tab_strip.tab_activated.connect(_on_tab_activated.bind(group))
+	group.tab_strip.tab_close_requested.connect(_on_tab_close_requested.bind(group))
+	group.tab_strip.tab_context_requested.connect(_on_tab_context.bind(group))
+	group.tab_dropped.connect(_on_tab_dropped)
+
+## Marks `group` as the focused group (its `active_view` is the globally focused view). Status bar
+## follows; no grab_focus here (callers / focus_entered drive focus to avoid re-entrancy).
+func _set_active_group(group: EditorGroup) -> void:
+	if group == null:
+		return
+	_active_group = group
+	if group.active_view != null:
+		_status_bar.set_caret_position(group.active_view.get_caret_line(), group.active_view.get_caret_column())
+
+# --- Cross-group lookups (one document lives in exactly one group) ----------
+
+func _doc_anywhere(path: String) -> EditorDocument:
+	var group := _tree.group_of(path)
+	return group.store.get_document(path) if group != null else null
+
+func _view_anywhere(path: String) -> CodeEditorView:
+	var group := _tree.group_of(path)
+	return group.views[path] if group != null else null
+
+## Focuses `path` in whichever group already holds it (no-op when not open anywhere).
+func _focus_path(path: String) -> void:
+	var group := _tree.group_of(path)
+	if group != null:
+		group.store.set_active(path)
+
+## Every open view across all groups (autosave / highlighter rebuild / tab-size apply / session).
+func _all_views() -> Array[CodeEditorView]:
+	var out: Array[CodeEditorView] = []
+	for group in _tree.groups():
+		for path in group.views:
+			out.append(group.views[path])
+	return out
+
+# --- Split editor groups ----------------------------------------------------
+
+## Opens `path` in a group beside the active one (mid-click → other panel). Splits the active group
+## side-by-side on first use; an already-open file is focused where it lives.
+func _open_in_other_group(path: String) -> void:
+	if _tree.has_path(path):
+		_focus_path(path)
+		return
+	_active_group = _other_or_split()
+	_open_path(path)
+
+## A sibling group to open into: the first non-focused leaf if any, else a fresh side-by-side split.
+func _other_or_split() -> EditorGroup:
+	for group in _tree.groups():
+		if group != _active_group:
+			return group
+	return _tree.split(_active_group, true, true)  # HSplit, new group on the right
+
+## A tab was dragged onto `target`: a centre drop moves the doc into it; an edge drop splits `target`
+## along that edge (new group on that side) and moves the doc into the new group.
+func _on_tab_dropped(target: EditorGroup, path: String, edge: EditorGroup.Edge) -> void:
+	if not _tree.has_path(path):
+		return
+	if edge == EditorGroup.Edge.CENTER:
+		_move_doc(path, target)
+		return
+	var use_hsplit := edge == EditorGroup.Edge.LEFT or edge == EditorGroup.Edge.RIGHT
+	var after := edge == EditorGroup.Edge.RIGHT or edge == EditorGroup.Edge.BOTTOM
+	_move_doc(path, _tree.split(target, use_hsplit, after))
+
+## Moves document `path` into `target`, preserving its buffer + caret (the same EditorDocument object
+## is adopted). Closing the source tab collapses the source group if it empties.
+func _move_doc(path: String, target: EditorGroup) -> void:
+	var source := _tree.group_of(path)
+	if source == null or source == target:
+		return
+	var doc := source.store.get_document(path)
+	if doc == null:
+		return
+	var src_view := source.views[path]
+	var caret := Vector2i(src_view.get_caret_line(), src_view.get_caret_column())
+	source.store.close(path)
+	_active_group = target
+	target.store.adopt(doc)
+	var new_view := _view_anywhere(path)
+	if new_view != null:
+		new_view.set_caret_line(caret.x)
+		new_view.set_caret_column(caret.y)
+
+# --- Store reactions (per group) --------------------------------------------
+
+func _on_document_opened(doc: EditorDocument, group: EditorGroup) -> void:
 	_engine.refresh_file(doc.path, doc.text)
-	var view := _create_view(doc)
-	_views[doc.path] = view
-	_tab_strip.add_document(doc)
+	var view := _create_view(doc, group)
+	group.views[doc.path] = view
+	group.tab_strip.add_document(doc)
 	_save_session()
 
-func _on_document_closed(path: String) -> void:
-	_tab_strip.remove_document(path)
-	if _views.has(path):
-		var view: CodeEditorView = _views[path]
-		if view == _active_view:
-			_active_view = null
+func _on_document_closed(path: String, group: EditorGroup) -> void:
+	group.tab_strip.remove_document(path)
+	if group.views.has(path):
+		var view: CodeEditorView = group.views[path]
+		if view == group.active_view:
+			group.active_view = null
 		view.queue_free()
-		_views.erase(path)
-	if path == _preview_path:
-		_preview_path = ""
+		group.views.erase(path)
+	if path == group.preview_path:
+		group.preview_path = ""
 	_carets.erase(path)
 	if _diagnostics != null:
 		_diagnostics.clear_file(path)
 		_problems_panel.show_diagnostics(_diagnostics.all_diagnostics())
 	_save_session()
+	# Collapse an emptied group back into its sibling (never the last group).
+	if group.is_empty() and _tree.group_count() > 1:
+		_tree.remove(group)
+		if _active_group == group:
+			_set_active_group(_tree.any_group())
 
-func _on_active_changed(doc: EditorDocument) -> void:
-	if _active_view != null:
-		_active_view.visible = false
-	if _views.has(doc.path):
-		var view: CodeEditorView = _views[doc.path]
+func _on_active_changed(doc: EditorDocument, group: EditorGroup) -> void:
+	if group.active_view != null:
+		group.active_view.visible = false
+	if group.views.has(doc.path):
+		var view: CodeEditorView = group.views[doc.path]
 		view.visible = true
 		view.queue_redraw()
 		view.grab_focus()
-		_active_view = view
-		_status_bar.set_caret_position(view.get_caret_line(), view.get_caret_column())
-	_tab_strip.set_active(doc.path)
+		group.active_view = view
+	group.tab_strip.set_active(doc.path)
+	_set_active_group(group)  # activating a doc focuses its group
 	# Check the focused file for errors + lint warnings (once on focus — not on bulk restore).
 	if _diagnostics != null and not _restoring:
 		_diagnostics.check(doc.path)
 		_diagnostics.request_lint(doc.path, doc.text)
 	_save_session()
 
-func _create_view(doc: EditorDocument) -> CodeEditorView:
+func _on_tab_activated(path: String, group: EditorGroup) -> void:
+	group.store.set_active(path)
+
+func _create_view(doc: EditorDocument, group: EditorGroup) -> CodeEditorView:
 	var view := CodeEditorView.new()
 	# `_on_active_changed` hides whichever view is not active; the active one stays
 	# visible. The view fills the host via set_anchors_and_offsets_preset in _configure.
-	_editor_host.add_child(view)
-	var highlighter := GdScriptHighlighterFactory.create(doc.text, _engine.project_class_names())
-	view.bind_document(doc, highlighter, _tab_size())
-	view.text_edited.connect(_tab_strip.update_modified)
+	group.editor_host.add_child(view)
+	view.bind_document(doc, _make_highlighter(doc.text), _tab_size())
+	view.text_edited.connect(group.tab_strip.update_modified)
 	view.text_edited.connect(_on_view_edited)
 	view.caret_moved.connect(_on_view_caret_moved)
 	view.completion_requested.connect(_completion.on_completion_requested.bind(view))
@@ -368,23 +535,61 @@ func _create_view(doc: EditorDocument) -> CodeEditorView:
 	view.text_edited.connect(_auto_format.request)
 	view.trait_import_requested.connect(_trait.offer_imports)
 	view.trait_expand_requested.connect(_trait.expand_import)
+	view.context_menu_requested.connect(_on_editor_context.bind(view))
+	view.focus_entered.connect(_set_active_group.bind(group))
+	view.drop_received.connect(_on_view_drop_received.bind(group))
 	view.set_trait_provider(_trait.trait_names)
 	return view
+
+## A tab was dropped onto a view's editing area (CodeEdit forwards what its own mouse_filter would
+## otherwise swallow — see `EditorGroup.accept_drop`).
+func _on_view_drop_received(global_pos: Vector2, path: String, group: EditorGroup) -> void:
+	group.accept_drop(global_pos, path)
 
 func _on_view_caret_moved(doc: EditorDocument, line: int, column: int) -> void:
 	_status_bar.set_caret_position(line, column)
 	_carets[doc.path] = Vector2i(line, column)
 
 func _on_view_edited(doc: EditorDocument) -> void:
-	if doc.path == _preview_path:
-		_preview_path = ""  # editing a preview tab promotes it to a permanent tab
+	if doc.path == _active_group.preview_path:
+		_active_group.preview_path = ""  # editing a preview tab promotes it to a permanent tab
 	if _diagnostics != null:
 		_diagnostics.request_lint(doc.path, doc.text)  # live yellow warnings (debounced)
 
 # --- Commands ---------------------------------------------------------------
 
-func _on_tab_close_requested(path: String) -> void:
-	_store.close(path)
+func _on_tab_close_requested(path: String, group: EditorGroup) -> void:
+	group.store.close(path)
+
+func _on_tab_context(path: String, screen_pos: Vector2, group: EditorGroup) -> void:
+	_context_group = group
+	_tab_menu.show_for(path, group.tab_strip.is_pinned(path), Vector2i(screen_pos))
+
+## Applies a tab context-menu action to the group whose menu was opened (`_context_group`). Bulk-close
+## actions skip pinned tabs; "Close" closes the clicked tab regardless.
+func _on_tab_action(action: TabContextMenu.Action, path: String) -> void:
+	var group := _context_group
+	if group == null:
+		return
+	match action:
+		TabContextMenu.Action.PIN:
+			var doc := group.store.get_document(path)
+			if doc != null:
+				group.tab_strip.set_pinned(doc, not group.tab_strip.is_pinned(path))
+		TabContextMenu.Action.CLOSE:
+			group.store.close(path)
+		TabContextMenu.Action.CLOSE_OTHERS:
+			for p in group.tab_strip.ordered_paths():
+				if p != path and not group.tab_strip.is_pinned(p):
+					group.store.close(p)
+		TabContextMenu.Action.CLOSE_RIGHT:
+			for p in group.tab_strip.paths_to_right(path):
+				if not group.tab_strip.is_pinned(p):
+					group.store.close(p)
+		TabContextMenu.Action.CLOSE_ALL:
+			for p in group.tab_strip.ordered_paths():
+				if not group.tab_strip.is_pinned(p):
+					group.store.close(p)
 
 func _on_folder_selected(dir: String) -> void:
 	_file_tree.set_root(dir)
@@ -399,28 +604,255 @@ func _on_file_requested(path: String, mode: int) -> void:
 			_open_preview(path)
 		ProjectFileTree.Mode.NEW_TAB:
 			_open_new_tab(path)
+		ProjectFileTree.Mode.SPLIT:
+			_open_in_other_group(path)
 		ProjectFileTree.Mode.FOCUS_OR_OPEN:
-			if _views.has(path):
-				_store.set_active(path)
+			if _tree.has_path(path):
+				_focus_path(path)
 			else:
 				_open_preview(path)
 
-## Left-click: open in the single reusable preview tab (closing the previous preview).
-func _open_preview(path: String) -> void:
-	if _views.has(path):
-		_store.set_active(path)
-		return
-	if not _preview_path.is_empty() and _views.has(_preview_path):
-		_store.close(_preview_path)
-	_open_path(path)
-	_preview_path = path
+# --- File-system operations (Explorer tools on the project tree) -------------
 
-## Middle-click / double-click: open as a permanent tab (promote if it was the preview).
+## Mid-click on the file panel's scrollbar fits the left column to the widest visible row.
+func _on_tree_autosize(width: float) -> void:
+	_main_split.split_offset = int(clampf(width, 140.0, 600.0))
+
+func _on_file_context(path: String, screen_pos: Vector2) -> void:
+	var is_dir := DirAccess.dir_exists_absolute(path)
+	_file_menu.show_for(path, Vector2i(screen_pos), is_dir, HiddenPathsStore.is_hidden(path))
+
+func _on_file_action(action: FileContextMenu.Action, path: String) -> void:
+	_pending_file_path = path
+	_pending_file_action = action
+	match action:
+		FileContextMenu.Action.OPEN:
+			_open_new_tab(path)
+		FileContextMenu.Action.RENAME:
+			_file_name_dialog.open("Rename File", "New name for '%s':" % path.get_file(), path.get_file().get_basename())
+		FileContextMenu.Action.DELETE:
+			_delete_dialog.dialog_text = "Delete '%s'? This cannot be undone." % path.get_file()
+			_delete_dialog.popup_centered()
+		FileContextMenu.Action.NEW_FILE:
+			_file_name_dialog.open("New File", "New script name in '%s':" % _new_file_dir(path).get_file(), "new_script")
+		FileContextMenu.Action.TOGGLE_HIDE:
+			_toggle_hidden(path)
+
+func _on_file_name_submitted(new_name: String) -> void:
+	match _pending_file_action:
+		FileContextMenu.Action.RENAME:
+			_relocate_file(_pending_file_path, _pending_file_path.get_base_dir().path_join(new_name + "." + ProjectFileTree.SCRIPT_EXT))
+		FileContextMenu.Action.NEW_FILE:
+			_create_file(_new_file_dir(_pending_file_path), new_name)
+
+func _on_delete_confirmed() -> void:
+	_delete_file(_pending_file_path)
+
+## The directory a "New File" should land in: the folder itself when right-clicked directly,
+## else the parent of the right-clicked file.
+func _new_file_dir(path: String) -> String:
+	return path if DirAccess.dir_exists_absolute(path) else path.get_base_dir()
+
+func _toggle_hidden(path: String) -> void:
+	if HiddenPathsStore.is_hidden(path):
+		HiddenPathsStore.unhide(path)
+	else:
+		HiddenPathsStore.hide(path)
+	_file_tree.refresh()
+
+## Moves/renames a file on disk and keeps an open tab in sync (persist if dirty, close, then reopen
+## at the new path). Refreshes the project indexes + tree so class/trait lookups stay correct.
+func _relocate_file(src: String, dest: String) -> void:
+	if dest == src or FileAccess.file_exists(dest):
+		return
+	var owner := _tree.group_of(src)
+	if owner != null:
+		var doc := owner.store.get_document(src)
+		if doc != null and doc.is_modified:
+			_persist(doc)
+		owner.store.close(src)
+	if DirAccess.rename_absolute(src, dest) != OK:
+		return
+	_reindex_project()
+	if owner != null:
+		_open_new_tab(dest)
+
+func _move_file(src: String, target_dir: String) -> void:
+	_relocate_file(src, target_dir.path_join(src.get_file()))
+
+func _create_file(dir: String, base: String) -> void:
+	var dest := dir.path_join(base + "." + ProjectFileTree.SCRIPT_EXT)
+	if not FileAccess.file_exists(dest):
+		var file := FileAccess.open(dest, FileAccess.WRITE)
+		if file == null:
+			return
+		file.store_string("extends Node\n")
+		file.close()
+		_reindex_project()
+	_open_new_tab(dest)
+
+func _delete_file(path: String) -> void:
+	var owner := _tree.group_of(path)
+	if owner != null:
+		owner.store.close(path)
+	DirAccess.remove_absolute(path)
+	_reindex_project()
+
+## Re-points the project indexes and rebuilds the tree after a file-system change (same refresh the
+## folder-open path does, minus changing the root).
+func _reindex_project() -> void:
+	var root := _file_tree.root_dir()
+	_engine.set_project(root)
+	if _trait != null:
+		_trait.build(root)
+	_file_tree.refresh()
+
+## Builds a GDScript highlighter for `text`, bundling project class names + trait names so the
+## factory can colour user types/traits (through SyntaxColors, honouring user colour overrides).
+func _make_highlighter(text: String) -> CodeHighlighter:
+	return GdScriptHighlighterFactory.create(text, _engine.project_class_names(), _trait_names(), _engine.strenum_class_names())
+
+func _trait_names() -> PackedStringArray:
+	return _trait.trait_names() if _trait != null else PackedStringArray()
+
+## Re-applies highlighters to every open view across all groups (after a syntax-colour change).
+func _rebuild_highlighters() -> void:
+	for view in _all_views():
+		if view.document != null:
+			view.syntax_highlighter = _make_highlighter(view.document.text)
+
+# --- Editor context menu (right-click): nav + syntax colours + enum convert --
+
+## Builds the right-click menu for the token under the cursor: navigation, colour customisation for
+## the token's type/category/name, and enum⇄strenum convert when applicable. Moves the caret to the
+## clicked token first so the nav actions operate on it.
+func _on_editor_context(line: int, column: int, screen_pos: Vector2, view: CodeEditorView) -> void:
+	if view != _active_group.active_view:
+		return
+	view.set_caret_line(line)
+	view.set_caret_column(column)
+	var info := _engine.classify_token(view.text, line, column, _trait_names())
+	var name: String = info.name
+	var category: int = info.category
+	var labels: Array[String] = []
+	var actions: Array[Callable] = []
+	labels.append("Go to Definition")
+	actions.append(_go_to_definition)
+	labels.append("Find in Project")
+	actions.append(_search.open)
+	if not name.is_empty() and category != CompletionEngine.TokenCategory.BUILTIN_TYPE and category != CompletionEngine.TokenCategory.NUMERIC_TYPE:
+		labels.append("Rename Symbol")
+		actions.append(_rename_symbol)
+	_append_color_actions(labels, actions, name, category)
+	if category == CompletionEngine.TokenCategory.ENUM:
+		labels.append("-")
+		actions.append(Callable())
+		labels.append("Convert to string enum")
+		actions.append(_convert_enum.bind(name))
+	if view.get_line(line).strip_edges().begins_with("strenum "):
+		labels.append("Convert to enum")
+		actions.append(_convert_strenum.bind(line))
+	_editor_menu.show_actions(labels, actions, Vector2i(screen_pos))
+
+## Appends the "Set colour …" (+ category + reset) entries for the classified token.
+func _append_color_actions(labels: Array[String], actions: Array[Callable], name: String, category: int) -> void:
+	match category:
+		CompletionEngine.TokenCategory.BUILTIN_TYPE:
+			_color_entries(labels, actions, "Set colour: type '%s'" % name, SyntaxColorStore.type_id(name), "", &"")
+		CompletionEngine.TokenCategory.NUMERIC_TYPE:
+			_color_entries(labels, actions, "Set colour: type '%s'" % name, SyntaxColorStore.type_id(name), "Set colour: all numerics", SyntaxColorStore.CAT_NUMERIC)
+		CompletionEngine.TokenCategory.USER_CLASS:
+			_color_entries(labels, actions, "Set colour: class '%s'" % name, SyntaxColorStore.name_id(name), "Set colour: all user classes", SyntaxColorStore.CAT_USER_CLASS)
+		CompletionEngine.TokenCategory.ENUM:
+			_color_entries(labels, actions, "Set colour: enum '%s'" % name, SyntaxColorStore.name_id(name), "", &"")
+		CompletionEngine.TokenCategory.TRAIT:
+			_color_entries(labels, actions, "Set colour: trait '%s'" % name, SyntaxColorStore.name_id(name), "Set colour: all traits", SyntaxColorStore.CAT_TRAIT)
+
+func _color_entries(labels: Array[String], actions: Array[Callable], specific_label: String, specific_id: StringName, category_label: String, category_id: StringName) -> void:
+	labels.append("-")
+	actions.append(Callable())
+	labels.append(specific_label)
+	actions.append(_open_color_dialog.bind(specific_id))
+	if not category_label.is_empty():
+		labels.append(category_label)
+		actions.append(_open_color_dialog.bind(category_id))
+	if SyntaxColorStore.has(specific_id) or (not category_id.is_empty() and SyntaxColorStore.has(category_id)):
+		labels.append("Reset colour")
+		actions.append(_reset_colors.bind(specific_id, category_id))
+
+func _open_color_dialog(target_id: StringName) -> void:
+	_pending_color_id = target_id
+	var initial := SyntaxColorStore.color_of(target_id) if SyntaxColorStore.has(target_id) else ThemeProvider.TYPE
+	_color_dialog.open("Syntax Colour", "Colour for '%s':" % target_id, initial)
+
+func _on_color_picked(color: Color) -> void:
+	if _pending_color_id.is_empty():
+		return
+	SyntaxColorStore.set_color(_pending_color_id, color)
+	_rebuild_highlighters()
+
+func _reset_colors(specific_id: StringName, category_id: StringName) -> void:
+	SyntaxColorStore.clear(specific_id)
+	if not category_id.is_empty():
+		SyntaxColorStore.clear(category_id)
+	_rebuild_highlighters()
+
+## A bulk-colour category was chosen from the "Editor colours" submenu (empty id = reset everything).
+func _on_bulk_color(category_id: StringName) -> void:
+	if category_id.is_empty():
+		SyntaxColorStore.clear_all()
+		_rebuild_highlighters()
+	else:
+		_open_color_dialog(category_id)
+
+## Converts the `enum Name { … }` block (matched by name) under the cursor into the IDE's string-enum
+## holder class. Goes straight to the expanded form — the intermediate `strenum Name: a, b` sugar line
+## isn't valid GDScript on its own (it only expands via Enter while typing), so a menu action that left
+## it unexpanded in the file would hand back uncompilable code.
+func _convert_enum(enum_name: String) -> void:
+	if _active_group.active_view == null:
+		return
+	var text := _active_group.active_view.text
+	var re := RegEx.create_from_string("(?s)enum\\s+" + enum_name + "\\s*\\{[^}]*\\}")
+	var m := re.search(text)
+	if m == null:
+		return
+	var strenum := EnumStrenumConvert.to_strenum(m.get_string(0))
+	if strenum.is_empty():
+		return
+	var expanded := StringEnumExpander.expand(strenum)
+	if expanded.is_empty():
+		return
+	var new_text := text.substr(0, m.get_start()) + expanded + text.substr(m.get_end())
+	_active_group.active_view.set_document_text(new_text, text.substr(0, m.get_start()).count("\n"), 0)
+
+## Converts a `strenum Name: …` line under the cursor back to a default `enum` (indent preserved).
+func _convert_strenum(line: int) -> void:
+	if _active_group.active_view == null:
+		return
+	var line_text := _active_group.active_view.get_line(line)
+	var enum_decl := EnumStrenumConvert.to_enum(line_text)
+	if enum_decl.is_empty():
+		return
+	var indent := line_text.substr(0, line_text.length() - line_text.strip_edges(true, false).length())
+	_active_group.active_view.apply_quick_fix(line, indent + enum_decl)
+
+## Left-click: open in the active group's single reusable preview tab (already open anywhere → focus).
+func _open_preview(path: String) -> void:
+	if _tree.has_path(path):
+		_focus_path(path)
+		return
+	if not _active_group.preview_path.is_empty() and _active_group.has(_active_group.preview_path):
+		_active_group.store.close(_active_group.preview_path)
+	_open_path(path)
+	_active_group.preview_path = path
+
+## Double-click: open as a permanent tab in the active group (already open anywhere → focus there).
 func _open_new_tab(path: String) -> void:
-	if path == _preview_path:
-		_preview_path = ""
-	if _views.has(path):
-		_store.set_active(path)
+	if path == _active_group.preview_path:
+		_active_group.preview_path = ""
+	if _tree.has_path(path):
+		_focus_path(path)
 	else:
 		_open_path(path)
 
@@ -431,30 +863,34 @@ func _open_path(path: String) -> void:
 		return
 	var content := file.get_as_text()
 	file.close()
-	_store.open(path, content)
+	_active_group.store.open(path, content)
 
 func _save_active() -> void:
-	if _active_view != null and _active_view.document != null:
-		_persist(_active_view.document)
+	if _active_group.active_view != null and _active_group.active_view.document != null:
+		_persist(_active_group.active_view.document)
 
 func _autosave_modified() -> void:
 	var count := 0
-	for path in _views:
-		var doc := _store.get_document(path)
-		if doc != null and doc.is_modified:
-			_persist(doc)
-			count += 1
+	for group in _tree.groups():
+		for path in group.views:
+			var doc := group.store.get_document(path)
+			if doc != null and doc.is_modified:
+				_persist(doc)
+				count += 1
 	if count > 0:
 		DebugLog.line("[autosave] persisted %d doc(s)" % count)
 
 func _persist(doc: EditorDocument) -> void:
 	if not DocumentSaver.save_to_disk(doc):
 		return
-	_store.mark_saved(doc.path)
+	var group := _tree.group_of(doc.path)
+	if group != null:
+		group.store.mark_saved(doc.path)
 	_engine.refresh_file(doc.path, doc.text)
 	# Refresh highlighting so newly added enums/consts/classes get colored.
-	if _views.has(doc.path):
-		_views[doc.path].syntax_highlighter = GdScriptHighlighterFactory.create(doc.text, _engine.project_class_names())
+	var view := _view_anywhere(doc.path)
+	if view != null:
+		view.syntax_highlighter = _make_highlighter(doc.text)
 	# Re-sync trait mirrors project-wide when a trait-definition file changes.
 	if _trait != null:
 		_trait.on_file_saved(doc.path, doc.text)
@@ -470,35 +906,91 @@ func _restore_last_project() -> void:
 
 # --- Session persistence ----------------------------------------------------
 
-## Reopens the tabs/files and caret positions from the previous session.
+## Reopens the previous session: the split layout (groups + their files) when present, else a legacy
+## flat list into the single root group. Carets restored per file.
 func _restore_session() -> void:
 	_session.load_session()
 	_restoring = true
-	for path in _session.open_files():
-		if FileAccess.file_exists(path):
-			_open_path(path)
-			var caret := _session.caret_of(path)
-			var view: CodeEditorView = _views.get(path)
-			if view != null:
-				view.set_caret_line(caret.x)
-				view.set_caret_column(caret.y)
-				_carets[path] = caret
+	if _session.has_layout():
+		_restore_layout(_session.layout(), _active_group)
+	else:
+		for path in _session.open_files():
+			_restore_file(_active_group, path)
 	_restoring = false
 	var active := _session.active_file()
-	if _views.has(active):
-		_store.set_active(active)
+	if _tree.has_path(active):
+		_focus_path(active)
+
+## Rebuilds one layout node into `group`: a split node splits `group` and recurses; a leaf opens its
+## files (in tab order) into `group` and restores its active tab.
+func _restore_layout(node: Dictionary, group: EditorGroup) -> void:
+	if bool(node.get(SessionStore.LK_SPLIT, false)):
+		var children: Array = node.get(SessionStore.LK_CHILDREN, [])
+		if children.size() != 2:
+			return
+		var new_group := _tree.split(group, bool(node.get(SessionStore.LK_HORIZONTAL, true)), true)
+		var container := group.get_parent()
+		if container is SplitContainer:
+			(container as SplitContainer).split_offset = int(node.get(SessionStore.LK_OFFSET, 0))
+		_restore_layout(children[0], group)
+		_restore_layout(children[1], new_group)
+	else:
+		var files: PackedStringArray = node.get(SessionStore.LK_FILES, PackedStringArray())
+		for path in files:
+			_restore_file(group, path)
+		var active: String = node.get(SessionStore.LK_ACTIVE, "")
+		if group.has(active):
+			group.store.set_active(active)
+
+func _restore_file(group: EditorGroup, path: String) -> void:
+	if not FileAccess.file_exists(path):
+		return
+	_open_path_in(group, path)
+	var caret := _session.caret_of(path)
+	var view := _view_anywhere(path)
+	if view != null:
+		view.set_caret_line(caret.x)
+		view.set_caret_column(caret.y)
+		_carets[path] = caret
+
+## Opens `path` into a specific group (used during layout restore).
+func _open_path_in(group: EditorGroup, path: String) -> void:
+	_active_group = group
+	_open_path(path)
+
+## Snapshots the split layout: a leaf = {files, active}; a split = {split, h, offset, children[2]}.
+func _capture_layout() -> Dictionary:
+	if _tree.holder().get_child_count() == 0:
+		return {}
+	return _capture_node(_tree.holder().get_child(0))
+
+func _capture_node(node: Node) -> Dictionary:
+	if node is EditorGroup:
+		var group := node as EditorGroup
+		var active := group.active_view.document.path if group.active_view != null and group.active_view.document != null else ""
+		return {SessionStore.LK_FILES: PackedStringArray(group.tab_strip.ordered_paths()), SessionStore.LK_ACTIVE: active}
+	if node is SplitContainer:
+		var container := node as SplitContainer
+		return {
+			SessionStore.LK_SPLIT: true,
+			SessionStore.LK_HORIZONTAL: node is HSplitContainer,
+			SessionStore.LK_OFFSET: container.split_offset,
+			SessionStore.LK_CHILDREN: [_capture_node(container.get_child(0)), _capture_node(container.get_child(1))],
+		}
+	return {}
 
 func _save_session() -> void:
 	if _restoring:
 		return
 	var open_paths := PackedStringArray()
-	for path in _views:
-		open_paths.append(path)
-	var active := _active_view.document.path if _active_view != null and _active_view.document != null else ""
+	for view in _all_views():
+		if view.document != null:
+			open_paths.append(view.document.path)
+	var active := _active_group.active_view.document.path if _active_group.active_view != null and _active_group.active_view.document != null else ""
 	var carets: Dictionary = {}
 	for path in _carets:
 		carets[path] = _carets[path]
-	_session.save(open_paths, active, carets)
+	_session.save(_capture_layout(), open_paths, active, carets)
 
 func _start_session_autosave() -> void:
 	var timer := Timer.new()
@@ -548,6 +1040,7 @@ func _dispatch_shortcut(action: StringName) -> void:
 			_rename_symbol()
 		ShortcutActions.TOGGLE_PROBLEMS:
 			_problems_panel.toggle()
+			_problems_auto = false  # manual toggle opts out of auto-hide
 		ShortcutActions.QUICK_FIX:
 			_apply_quick_fix()
 		ShortcutActions.SCAN_PROJECT:
@@ -559,9 +1052,9 @@ func _dispatch_shortcut(action: StringName) -> void:
 ## line + match-case fill) and applies it directly when there's exactly one, or pops a menu when
 ## several apply (e.g. an untyped decl offers both ':=' and an explicit type).
 func _apply_quick_fix() -> void:
-	if _active_view == null:
+	if _active_group.active_view == null:
 		return
-	var options := _collect_quick_fixes(_active_view.get_caret_line())
+	var options := _collect_quick_fixes(_active_group.active_view.get_caret_line())
 	if options.is_empty():
 		DebugLog.line("[quickfix] nothing applicable")
 		return
@@ -574,7 +1067,7 @@ func _apply_quick_fix() -> void:
 ## its edit when invoked (directly or from the menu).
 func _collect_quick_fixes(line: int) -> Array[QuickFixOption]:
 	var options: Array[QuickFixOption] = []
-	var src := _active_view.get_line(line)
+	var src := _active_group.active_view.get_line(line)
 	var signal_fix := QuickFix.signal_fix(src)
 	if not signal_fix.is_empty():
 		options.append(_line_fix(line, "Reference the signal directly", signal_fix))
@@ -584,18 +1077,18 @@ func _collect_quick_fixes(line: int) -> Array[QuickFixOption]:
 	var infer_fix := QuickFix.to_inferred_assign(src)
 	if not infer_fix.is_empty():
 		options.append(_line_fix(line, "Use ':=' inference", infer_fix))
-	var typed_fix := _engine.rewrite_untyped_declaration(_active_view.text, src)
+	var typed_fix := _engine.rewrite_untyped_declaration(_active_group.active_view.text, src)
 	if not typed_fix.is_empty():
 		options.append(_line_fix(line, "Add explicit type", typed_fix))
-	var header := _engine.match_header_line(_active_view.text, line)
-	if header >= 0 and not _engine.match_case_values(_active_view.text, header).is_empty():
+	var header := _engine.match_header_line(_active_group.active_view.text, line)
+	if header >= 0 and not _engine.match_case_values(_active_group.active_view.text, header).is_empty():
 		options.append(QuickFixOption.new("Fill missing match cases", _fill_match_cases.bind(line)))
 	return options
 
 ## Wraps a whole-line rewrite as a menu option (reads captured values only — safe lambda capture).
 func _line_fix(line: int, label: String, new_text: String) -> QuickFixOption:
 	return QuickFixOption.new(label, func() -> void:
-		_active_view.apply_quick_fix(line, new_text)
+		_active_group.active_view.apply_quick_fix(line, new_text)
 		DebugLog.line("[quickfix] %s (line %d)" % [label, line]))
 
 func _show_quick_fix_menu(options: Array[QuickFixOption]) -> void:
@@ -603,8 +1096,8 @@ func _show_quick_fix_menu(options: Array[QuickFixOption]) -> void:
 	var labels := PackedStringArray()
 	for option in options:
 		labels.append(option.label)
-	var caret: Vector2 = _active_view.get_global_transform() * _active_view.get_caret_draw_pos()
-	_quick_fix_menu.show_options(labels, Vector2i(caret) + Vector2i(0, int(_active_view.get_line_height())))
+	var caret: Vector2 = _active_group.active_view.get_global_transform() * _active_group.active_view.get_caret_draw_pos()
+	_quick_fix_menu.show_options(labels, Vector2i(caret) + Vector2i(0, int(_active_group.active_view.get_line_height())))
 
 func _on_quick_fix_chosen(index: int) -> void:
 	if index >= 0 and index < _quick_fix_options.size():
@@ -616,6 +1109,7 @@ func _on_scan_finished() -> void:
 	_status_bar.set_scan_progress(0, 0)
 	_problems_panel.show_diagnostics(_diagnostics.all_diagnostics())
 	_problems_panel.open()
+	_problems_auto = false  # an explicit scan keeps the panel up (no auto-hide)
 
 # --- Docs overlay (Alt+Home / Esc) ------------------------------------------
 
@@ -641,23 +1135,24 @@ func _on_docs_dock(mode: DocsOverlay.Dock) -> void:
 	_docs_overlay.visible = true
 	_apply_docs_layout()
 
-## Lays out the editor host and the docs panel within the shared dock host. Hidden → editor fills;
-## overlay → docs covers the editor; right/down → editor shrinks and the panel takes the freed side.
+## Lays out the editor-group tree and the docs panel within the shared dock host. Hidden → tree fills;
+## overlay → docs covers the tree; right/down → tree shrinks and the panel takes the freed side.
 func _apply_docs_layout() -> void:
-	if _editor_host == null or _docs_overlay == null:
+	if _tree == null or _docs_overlay == null:
 		return
+	var tree_root := _tree.holder()
 	if not _docs_overlay.visible:
-		_set_anchors(_editor_host, 0.0, 0.0, 1.0, 1.0)
+		_set_anchors(tree_root, 0.0, 0.0, 1.0, 1.0)
 		return
 	match _docs_mode:
 		DocsOverlay.Dock.RIGHT:
-			_set_anchors(_editor_host, 0.0, 0.0, _DOCS_DOCK_RATIO, 1.0)
+			_set_anchors(tree_root, 0.0, 0.0, _DOCS_DOCK_RATIO, 1.0)
 			_set_anchors(_docs_overlay, _DOCS_DOCK_RATIO, 0.0, 1.0, 1.0)
 		DocsOverlay.Dock.DOWN:
-			_set_anchors(_editor_host, 0.0, 0.0, 1.0, _DOCS_DOCK_RATIO)
+			_set_anchors(tree_root, 0.0, 0.0, 1.0, _DOCS_DOCK_RATIO)
 			_set_anchors(_docs_overlay, 0.0, _DOCS_DOCK_RATIO, 1.0, 1.0)
 		_:  # OVERLAY
-			_set_anchors(_editor_host, 0.0, 0.0, 1.0, 1.0)
+			_set_anchors(tree_root, 0.0, 0.0, 1.0, 1.0)
 			_set_anchors(_docs_overlay, 0.0, 0.0, 1.0, 1.0)
 
 ## Anchors a child to a fractional rect of its parent with zero offsets (a code-built Control needs
@@ -675,18 +1170,18 @@ func _set_anchors(control: Control, left: float, top: float, right: float, botto
 ## Generates `pass`-bodied case branches for every enum value missing from the match block at/around
 ## the caret (does nothing when not in a match-on-enum block or all cases are present).
 func _fill_match_cases(caret_line: int) -> void:
-	var header := _engine.match_header_line(_active_view.text, caret_line)
+	var header := _engine.match_header_line(_active_group.active_view.text, caret_line)
 	if header < 0:
 		return
-	var values := _engine.match_case_values(_active_view.text, header)
+	var values := _engine.match_case_values(_active_group.active_view.text, header)
 	if values.is_empty():
 		return
-	var result := MatchFill.fill(_active_view.text, header, values)
+	var result := MatchFill.fill(_active_group.active_view.text, header, values)
 	if result.is_empty():
 		return
 	var new_text: String = result.text
 	var new_caret: int = result.caret_line
-	_active_view.set_document_text(new_text, new_caret, 0)
+	_active_group.active_view.set_document_text(new_text, new_caret, 0)
 	DebugLog.line("[match-fill] header %d, %d value(s)" % [header, values.size()])
 
 func _open_settings() -> void:
@@ -694,10 +1189,10 @@ func _open_settings() -> void:
 
 ## F12: jump to the declaration of the symbol under the caret (opens its file if needed).
 func _go_to_definition() -> void:
-	if _active_view == null or _active_view.document == null:
+	if _active_group.active_view == null or _active_group.active_view.document == null:
 		return
-	var loc := _engine.locate_definition(_active_view.text, _active_view.document.path,
-		_active_view.get_caret_line(), _active_view.get_caret_column())
+	var loc := _engine.locate_definition(_active_group.active_view.text, _active_group.active_view.document.path,
+		_active_group.active_view.get_caret_line(), _active_group.active_view.get_caret_column())
 	if loc.is_empty():
 		DebugLog.line("[go-to] no definition under caret")
 		return
@@ -707,9 +1202,9 @@ func _go_to_definition() -> void:
 ## across all files; anything else renames within the current file only (avoids clobbering
 ## same-named members in unrelated classes — a full semantic rename needs a real parser).
 func _rename_symbol() -> void:
-	if _active_view == null or _active_view.document == null:
+	if _active_group.active_view == null or _active_group.active_view.document == null:
 		return
-	var symbol := _engine.symbol_at(_active_view.text, _active_view.get_caret_line(), _active_view.get_caret_column())
+	var symbol := _engine.symbol_at(_active_group.active_view.text, _active_group.active_view.get_caret_line(), _active_group.active_view.get_caret_column())
 	if symbol.is_empty():
 		return
 	_rename_old = symbol
@@ -722,9 +1217,9 @@ func _on_rename_confirmed(new_name: String) -> void:
 	if _rename_project:
 		var changed := _apply_project_rename(_rename_old, new_name)
 		DebugLog.line("[rename] '%s' -> '%s' across %d file(s)" % [_rename_old, new_name, changed])
-	elif _active_view != null:
-		var renamed := TextSearch.replace_all(_active_view.text, _rename_old, new_name, true, true)
-		_active_view.set_document_text(renamed, _active_view.get_caret_line(), _active_view.get_caret_column())
+	elif _active_group.active_view != null:
+		var renamed := TextSearch.replace_all(_active_group.active_view.text, _rename_old, new_name, true, true)
+		_active_group.active_view.set_document_text(renamed, _active_group.active_view.get_caret_line(), _active_group.active_view.get_caret_column())
 
 ## Whole-word, case-sensitive rename of `old` -> `new` across every project .gd file.
 ## Open files update their buffer + persist; closed files are written + re-indexed.
@@ -739,8 +1234,8 @@ func _apply_project_rename(old: String, new_name: String) -> int:
 		if renamed == text:
 			continue
 		changed += 1
-		if _views.has(path):
-			var view: CodeEditorView = _views[path]
+		var view := _view_anywhere(path)
+		if view != null:
 			view.set_document_text(renamed, view.get_caret_line(), view.get_caret_column())
 			_persist(view.document)
 		else:
@@ -767,11 +1262,11 @@ func _write_file(path: String, text: String) -> void:
 
 ## Opens (or focuses) `path` and places the caret at `line` (used by F12 + project search).
 func _focus_location(path: String, line: int) -> void:
-	if not _views.has(path):
+	if not _tree.has_path(path):
 		_open_new_tab(path)
-	elif _active_view == null or _active_view.document == null or _active_view.document.path != path:
-		_store.set_active(path)
-	var view: CodeEditorView = _views.get(path)
+	else:
+		_focus_path(path)
+	var view := _view_anywhere(path)
 	if view != null:
 		view.set_caret_line(clampi(line, 0, maxi(0, view.get_line_count() - 1)))
 		view.set_caret_column(0)
@@ -788,32 +1283,32 @@ func _on_setting_changed(section: StringName, key: StringName) -> void:
 		_apply_theme()
 	elif section == SettingsKeys.SECTION_EDITOR and key == SettingsKeys.TAB_SIZE:
 		var new_tab_size := _tab_size()
-		for path in _views:
-			_views[path].indent_size = new_tab_size
+		for view in _all_views():
+			view.indent_size = new_tab_size
 	elif section == SettingsKeys.SECTION_EDITOR and key == SettingsKeys.HIDE_PRIVATE_MEMBERS:
 		_engine.hide_private_members = Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.HIDE_PRIVATE_MEMBERS, true)
 	elif section == SettingsKeys.SECTION_EDITOR and key == SettingsKeys.DIAGNOSTICS_ENABLED:
 		if Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.DIAGNOSTICS_ENABLED, true):
-			if _active_view != null and _active_view.document != null:
-				_diagnostics.check(_active_view.document.path)
+			if _active_group.active_view != null and _active_group.active_view.document != null:
+				_diagnostics.check(_active_group.active_view.document.path)
 		else:
 			_diagnostics.clear_compiler()
 	elif section == SettingsKeys.SECTION_EDITOR and key == SettingsKeys.LINT_WARNINGS:
 		if Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.LINT_WARNINGS, true):
-			if _active_view != null and _active_view.document != null:
-				_diagnostics.request_lint(_active_view.document.path, _active_view.document.text)
+			if _active_group.active_view != null and _active_group.active_view.document != null:
+				_diagnostics.request_lint(_active_group.active_view.document.path, _active_group.active_view.document.text)
 		else:
 			_diagnostics.clear_lints()
 	elif section == SettingsKeys.SECTION_EDITOR and key == SettingsKeys.TRAITS_ENABLED:
 		if Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.TRAITS_ENABLED, true):
-			if _active_view != null and _active_view.document != null:
-				_diagnostics.request_lint(_active_view.document.path, _active_view.document.text)
+			if _active_group.active_view != null and _active_group.active_view.document != null:
+				_diagnostics.request_lint(_active_group.active_view.document.path, _active_group.active_view.document.text)
 		else:
 			_diagnostics.clear_traits()
 
 func _close_active() -> void:
-	if _active_view != null and _active_view.document != null:
-		_store.close(_active_view.document.path)
+	if _active_group.active_view != null and _active_group.active_view.document != null:
+		_active_group.store.close(_active_group.active_view.document.path)
 
 func _tab_size() -> int:
 	return Settings.get_int(SettingsKeys.SECTION_EDITOR, SettingsKeys.TAB_SIZE, DEFAULT_TAB_SIZE)

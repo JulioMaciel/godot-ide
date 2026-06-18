@@ -22,6 +22,18 @@ func open(path: String, text: String) -> EditorDocument:
 	set_active(path)
 	return doc
 
+## Adds an existing EditorDocument object (moved in from another group) — preserves its text +
+## modified state, unlike `open` which creates a fresh document. Becomes active.
+func adopt(doc: EditorDocument) -> EditorDocument:
+	var existing := _find(doc.path)
+	if existing != null:
+		set_active(doc.path)
+		return existing
+	_documents.append(doc)
+	document_opened.emit(doc)
+	set_active(doc.path)
+	return doc
+
 func close(path: String) -> void:
 	var idx := _index_of(path)
 	if idx == -1:

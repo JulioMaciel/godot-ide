@@ -7,115 +7,64 @@ This file list potential next features to be implemented. This should not be con
 At any moment, it could be evaluated using rust as background library for the features here. This IDE project would be responsible to build and provide the rust layer, and sharing with other godot projects the minimal required for just accessing the lib, not modify that, since this would be the IDE project responsibility.
 This alternative, however, is not recommended, since the intial idea is expanding gdscript only using native gdscript, then, no extra work like DLLs would need to be handled. But in case the rust usage becames a very strong alternative against gdscript considering all features below, then, in this case we could evaluate its adoption from the beginning. Otherwise, use gdscript only but keeping notes of how that could be using a rust layer. 
 
-# Custom Struct
+# Contextual right editor click  ✅ DONE (2026-06-16)
 
-Up to Godot 4.7, struct are still not oficially integrated on gdscript. So the idea here would be mimics their behaviour, but actually use current native godot features on the backend.
-I thought a possible implementation would be having godot typed Dictionaries having StringName keys and Godot.Variant value. This could simulate actual c#/rust struct.
-This alternative is actually possible to use on current Godot, but the problem is user loses auto completion and type safety. So this is where our custom Godot IDE would works. We could allow the user to actually types "struct" instead of Dictionary, doing like a mask over gdscript. To this to work smoothly (and not breaking the script on default godot editor), we could either start working our code over a masked gdscript file, like ".gd2" or simply add this extra syntax into gdscript comments, and our IDE would visually mask the real implementation (the one potential working using dictionaries). Each strategy pros and cons should be evaluated and discuss.
-Ideally, a user-made struct could be set as a variable/const type. 
+Right clicking on the textual script editor, shows not useful options for a coding script context. I want to show contextual options and tools based on where the click was. 
+Some of these options could be setting new colors to a type (like int, string, array, etc), their category (all numerics like color for int AND float types), or just a very specific for a specific case, like giving syntax color to custom user-made classes.
+Also, regarding we could also have own syntax colors for our custom tools, like traits, stringname enums, etc. 
+Also, a option to auto convert from default enums into our stringname enums (and viceversa) would also be interesting.
 
-# Custom Interfaces (traits)
+# Clearer FileSystem menu  ✅ DONE (2026-06-16)
 
-Like the struct, interfaces are not gdscript native yet. So using similar strategies as described abpve, it would be great to provide interfaces as well. To simplify, they could be a struct only feature, so we wouldnt need to care making that also work for gdscript classes.
-Ideally, one struct could have N interfaces implemented. 
-Note, by the way, I am not sure about the best terminology and naming convention here.
-Obviously that providing interfaces, it would be expected that autocompletation could natively understand and recommend further code.
+The left file selection panel needs modern stylization for making it easier to read the names and their respective hierarchy level. Maybe rainbow tabulation by level, or some other options.
 
-# Global (and enhanced) Enums
+# Ribbon buttons position  ✅ DONE (2026-06-16)
 
-Native godot enums are not global access, as they need to be declared inside classes. The idea here is not only enabling global enums like C#, but enhance them with more internal features like it is possible on rust. Inner features to be discussed.
+The ribbon has to be minimal, icon based, and all over the file system panel, clearing that empty space over the tabs panel. Also, remove the open file button.
 
-# Auto-saving
+# Enhanced FileSystem panel  ✅ DONE (2026-06-17)
 
-Like VSCODE, it would be nice to dont need to continuasly manual saving each change.
+Left file selection panel should have Explorer common tools, like drag and drop to change file location, renaming and other expected basic features. Nothing too fancy.
+Also enable the panel to autoresize to its content (considering only files lenght from expanded groups) by mid clicking the scrolling bar.
+Also hide the ".gd" file extension, since is redundant. 
 
-# Enhanced tab controls
+DONE: drag-drop move, right-click Open/Rename/Delete/New File, hide `.gd`, and autoresize-to-content
+on a scrollbar mid-click.
 
-Middle mouse click to close tabs; single left click on FileSystem list to open the file on current tab; single mid click to open into new tab; right click to focus into opened file in the tab they are, or behave as left click if no file instance is opened, etc.
+# Clean UI  ✅ DONE (2026-06-16)
 
-# Support inner typed collections
+Remove that useless Autocomplete label from the right bottom corner of the main screen.
 
-Native godot 4.7 arrays and dictionaries accept to have their items typed like Array[int] and Dictionary[StringName, float], however, user still cannot type inner collections like Array[Array[int]] or Dictionary[StringName, Dictionary[StringName, float]]. This would be great to have, but in case of previous implementation of struct, this priority could be lower.
+# Autohide Problems panel  ✅ DONE (2026-06-16)
 
-# Red underline for syntax errors
+As the problems panel auto shows up when script errors are detected, that should also auto hide if they are then fixed.
 
-Like when working with other code languages, it is common the IDEs to underline obvious syntax errors, like wrong typing, directly on script text. A quick description is then shown in case the user mouse hover the issue.
-However, it is also common to have a botton panel listing the errors on any other broken scripts, which could be easily accessed on user left click.
-In case of implementing this feature, it could be then enhanced further by a autofix using mouse mid click. However, this could be evaluated and discussed if really makes sense and could be implemented without complex changes.
+# Minimal Tabs UI  ✅ DONE (2026-06-16)
 
-# Yellow underline
+Remove the X button to close tabs. Just mouse mid click should be enough to the action.
+Also hide the ".gd" file extension, since is redundant. 
 
-Different from the red lines described above, yellow underlines usually stands for minor issues which dont break the code, but causes indicates some format or tabulation problems. Our IDE shold note providing yellow underlines, but directly auto fix them as user types, without breaking the typing flow. Best strategy to be discussed. Maybe having a timer and waiting a few seconds after user stops typing.
+# Multi tab panels  ✅ DONE (2026-06-17)
 
-# Customized shortcuts
+Implemented as VSCode-style split editor groups (arbitrary N nestable; one document lives in one
+group / move semantics). Middle-click a file → opens in a second panel; drag a tab to a group edge →
+splits there; drag to the centre → moves it in. Emptying a group collapses it; the layout survives a
+restart. See the CLAUDE.md "DONE — Multi-panel split editor groups" entry.
 
-All commands should be available to be customized through a proper IDE settings window/panel.
+Drag-and-drop tabs into other panels / new docked panels was BROKEN (the user saw it cap at 2 and
+do nothing on drop) — fixed 2026-06-17: a CodeEdit/TabBar (mouse_filter STOP) swallowed Godot's drop
+search before it reached the EditorGroup ancestor, so the drop handler never fired. Now the view and
+tab strip implement their own drop handlers and forward to the group. Drag a tab to any group edge →
+new docked panel on that side (arbitrary N); to the centre/tab-strip → move it in. Middle-click a
+file in the tree → opens in another panel. See the CLAUDE.md drag-and-drop fix entry.
 
-# F2 to rename
+# Tabs contextual menu on right click  ✅ DONE (2026-06-16)
 
-The renaming feature should works exactly like the Jetbrains Rider does, as it is expected to rename not only the instances on focused tab, but also on other potentialy affected files.
+User should be able to pin tabs, close other, close to the right, etc.
 
-# F12 Go to
+# Sugar new line auto complete/recommendation  ✅ DONE (2026-06-16)
 
-We should enabling a command to moves the focus to the member declaration, like other IDEs do.
+On empty (also no tabulation) new lines, by user input, editor should auto complete the predictable typing the user is going to do. for instance, typing 'v' would outputs "var ", 'co' -> "const ", cl -> "class ", 'f' -> "func ():" (but moving the typing position right before the first '(', since editor should expects the function name), etc. evaluate others.
 
-# Control F, Control Shift F
 
-IDE should support quick find and replace on focused tab, and also a version to search on the whole project files.
-Similarly, a command to find and list all memeber usage along the project files could also be evaluated and discussed.
-
-# Auto Typing by value
-
-Whenever user set a value to a variable or constant, if that variable was not previously typed, the IDE should auto add the type by inferring from the value set. The moment this occur can be discussed, but I speculate this could be done on the moment user change line or IDE panel focus.
-
-# V2 and V2i
-
-On user typing "v2" and then press space key, this should outcomes "Vector2", however, if user types v2i (space key not needed) it should outcomes Vector2i.
-
-# StringName > String
-
-The IDE should always recommend StringName typed before recommending String type.
-
-# Quick symbols
-
-Whenever user types number as first character of a line, this should outputs the character symbol related to that number on the keyboard. For instance, typing "2" would outputs "@", etc.
-
-# Auto fix collection symbol
-
-In case user types "[" for a Dictionary variable/const, this should auto adjusted to "{", since this is the Dictionary syntax expected. However, it is also expected that for either collection symbol entered, the IDE should also add the closing counterpart, but moving the typing cursor to be inside (in the middle of) them.
-
-# Auto spaces
-
-Whenever user types ":", it should auto add a space after that, however, in case of no space was added before the ":", that should also be auto included.
-Same rule when user presses "=" after naming a var/const.
-
-# Auto input shifiting
-
-The math symbols "+" and "*" should be infered from the input character "=" and "8" if that makes syntax sense on the line. Same for the logical characters "!", "&&", and "||" instead of "1", "7" and "\".
-
-# Hidden private members
-
-Adding "_ " into private memebers is just a convention on gdscript, since that dont actually hide that member from external access. Since we have our own auto completion and recommendation, I probably makes sense to not show members which name starts with the "_" character.
-No real private members implementation needed. For instance, the user could still access that privated members, however, we should not be showing.
-
-# Auto Zero float value
-
-Whenever user types double "0" after a "=" character (ignoring any spaces), it should outputs "0." since the command indicates a float.
-
-# Auto "->" returning func type
-
-Whenever user types "-" following a ")" like in "func foo()", this should outputs " -> " which is the godot syntax indicating a returning type of a function.
-
-# One-line returning func
-
-Similar to get property in C#, I want a simple one-line returning func. For instance, in C# we can use "public int Square(int x) => x * x;". I wonder how we could do something similar in godot by following the mask principles described on the first items in this TODO file. The func could or not have parameters.
-
-# Overlay documentation panel  ✅ DONE (2026-06-16)
-
-~~I want a Overlay panel over the tabs describing and giving examples of all IDE code features. ALT + HOME to show, ESC button to hide.
-Also, internal buttons to move and dock the panel to right or down the main screen. to be able to work along opened tabs.~~
-
-Implemented: `Alt+Home` shows / `Esc` hides a docs panel listing every IDE feature with examples;
-header buttons dock it as a full **Overlay**, to the **right**, or **down** so you can work alongside
-open tabs. See the CLAUDE.md "DONE — Overlay documentation panel" entry for the architecture.
 

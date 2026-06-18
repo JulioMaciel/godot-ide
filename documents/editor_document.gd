@@ -18,3 +18,7 @@ func _init(p_path: String, p_text: String, p_language_id: StringName = &"gdscrip
 ## Returns the file name component, used for tab titles.
 func file_name() -> String:
 	return path.get_file()
+
+## File name without its extension — used for tab/tree labels (the `.gd` is redundant).
+func display_name() -> String:
+	return path.get_file().get_basename()

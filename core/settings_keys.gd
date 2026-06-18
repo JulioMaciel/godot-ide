@@ -8,6 +8,8 @@ const SECTION_LSP := &"lsp"
 const SECTION_UI := &"ui"
 const SECTION_DEBUG := &"debug"
 const SECTION_SHORTCUTS := &"shortcuts"  # keyed by ShortcutActions.* -> packed keycode
+const SECTION_SYNTAX_COLORS := &"syntax_colors"  # keyed by SyntaxColorStore target id -> hex color
+const SECTION_FILE_TREE := &"file_tree"
 
 # Debug keys
 const LOG_ENABLED := &"log_enabled"
@@ -23,6 +25,7 @@ const HIDE_PRIVATE_MEMBERS := &"hide_private_members"
 const AUTO_SPACE := &"auto_space"
 const QUICK_SYMBOLS := &"quick_symbols"
 const INPUT_SHIFTING := &"input_shifting"
+const NEWLINE_SUGAR := &"newline_sugar"   # empty-line prefix auto-expands to a keyword (v→var …)
 const TRAITS_ENABLED := &"traits_enabled"
 const DIAGNOSTICS_ENABLED := &"diagnostics"
 const DIAGNOSTICS_EXE := &"diagnostics_exe"  # Godot binary for --check-only ("" -> this app's exe)
@@ -32,3 +35,7 @@ const LINT_WARNINGS := &"lint_warnings"      # in-process style-rule warnings (t
 const LSP_HOST := &"host"
 const LSP_PORT := &"port"
 const LSP_AUTOLAUNCH := &"autolaunch"
+
+# File-tree keys
+const HIDDEN_PATHS := &"hidden_paths"      # PackedStringArray of user-hidden absolute paths
+const SHOW_HIDDEN_FILES := &"show_hidden_files"  # toggle: ignore the hidden-paths filter

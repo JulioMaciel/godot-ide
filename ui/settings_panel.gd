@@ -51,6 +51,7 @@ func _build() -> void:
 	_add_toggle(vbox, "Auto-spacing (settle)", SettingsKeys.SECTION_EDITOR, SettingsKeys.AUTO_SPACE, true)
 	_add_toggle(vbox, "Quick symbols (line start)", SettingsKeys.SECTION_EDITOR, SettingsKeys.QUICK_SYMBOLS, false)
 	_add_toggle(vbox, "Input shifting (&& ||)", SettingsKeys.SECTION_EDITOR, SettingsKeys.INPUT_SHIFTING, false)
+	_add_toggle(vbox, "New-line keyword sugar (v→var)", SettingsKeys.SECTION_EDITOR, SettingsKeys.NEWLINE_SUGAR, true)
 	_add_toggle(vbox, "Traits (#t import + sync)", SettingsKeys.SECTION_EDITOR, SettingsKeys.TRAITS_ENABLED, true)
 	_add_number(vbox, "Font size", SettingsKeys.SECTION_EDITOR, SettingsKeys.FONT_SIZE, 15, 8, 40)
 	_add_number(vbox, "Tab size", SettingsKeys.SECTION_EDITOR, SettingsKeys.TAB_SIZE, 4, 1, 8)

@@ -1,14 +1,10 @@
 class_name StatusBar
 extends PanelContainer
-## Bottom bar: caret position, language, and LSP connection state.
+## Bottom bar: caret position, language, problem counter, and scan progress.
 ## Pure presentation — driven by the shell via setters.
-
-const _INTEL_READY := "Autocomplete: on"
-const _INTEL_OFF := "Autocomplete: off"
 
 var _position_label: Label
 var _language_label: Label
-var _intel_label: Label
 var _problems_label: Label
 var _scan_label: Label
 
@@ -43,9 +39,6 @@ func _ready() -> void:
 	_problems_label.tooltip_text = "Problems"
 	row.add_child(_problems_label)
 
-	_intel_label = _make_label(_INTEL_OFF)
-	row.add_child(_intel_label)
-
 func set_caret_position(line: int, column: int) -> void:
 	_position_label.text = "Ln %d, Col %d" % [line + 1, column + 1]
 
@@ -64,11 +57,6 @@ func set_scan_progress(done: int, total: int) -> void:
 		return
 	_scan_label.text = "Scanning %d/%d…" % [done, total]
 	_scan_label.add_theme_color_override(&"font_color", ThemeProvider.ACCENT)
-
-func set_intel_ready(ready: bool) -> void:
-	_intel_label.text = _INTEL_READY if ready else _INTEL_OFF
-	var color := ThemeProvider.STRING if ready else ThemeProvider.FG_DIM
-	_intel_label.add_theme_color_override(&"font_color", color)
 
 func _make_label(text: String) -> Label:
 	var label := Label.new()

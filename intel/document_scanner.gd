@@ -14,6 +14,8 @@ static var _re_enum := RegEx.create_from_string("^\\s*enum\\s+([A-Za-z_]\\w*)")
 static var _re_signal := RegEx.create_from_string("^\\s*signal\\s+([A-Za-z_]\\w*)")
 static var _re_enum_block := RegEx.create_from_string("(?s)enum\\s+([A-Za-z_]\\w*)\\s*\\{([^}]*)\\}")
 static var _re_leading_ident := RegEx.create_from_string("^[A-Za-z_]\\w*")
+# The signature line StringEnumExpander emits, used to recognise a generated string-enum holder.
+static var _re_strenum_holder := RegEx.create_from_string("(?m)^\\s*const\\s+all\\s*:\\s*Array\\[StringName\\]\\s*=")
 
 static func extends_base(text: String) -> String:
 	for line in text.split("\n"):
@@ -21,6 +23,11 @@ static func extends_base(text: String) -> String:
 		if m != null:
 			return m.get_string(1)
 	return ""
+
+## True when the document is a generated string-enum holder (a `class_name` with the
+## `const all: Array[StringName] = …` line StringEnumExpander produces).
+static func is_string_enum_holder(text: String) -> bool:
+	return not declared_class_name(text).is_empty() and _re_strenum_holder.search(text) != null
 
 static func declared_class_name(text: String) -> String:
 	for line in text.split("\n"):

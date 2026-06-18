@@ -22,18 +22,27 @@ const _TYPES: PackedStringArray = [
 	"PackedVector3Array", "PackedColorArray", "true", "false", "null",
 ]
 
-static func create(doc_text: String = "", project_classes: PackedStringArray = PackedStringArray()) -> CodeHighlighter:
+static func create(doc_text: String = "", project_classes: PackedStringArray = PackedStringArray(), trait_names: PackedStringArray = PackedStringArray(), strenum_names: PackedStringArray = PackedStringArray()) -> CodeHighlighter:
 	var highlighter := CodeHighlighter.new()
-	highlighter.number_color = ThemeProvider.NUMBER
+	# Global colours go through SyntaxColors so per-category overrides (cat:keyword/member/number/…)
+	# apply; with no override each resolves to its ThemeProvider default.
+	highlighter.number_color = SyntaxColors.number_color()
 	highlighter.symbol_color = ThemeProvider.SYMBOL
-	highlighter.function_color = ThemeProvider.FUNCTION
-	highlighter.member_variable_color = ThemeProvider.MEMBER
+	highlighter.function_color = SyntaxColors.function_color()
+	highlighter.member_variable_color = SyntaxColors.member_color()
+	var keyword_color := SyntaxColors.keyword_color()
 	for keyword in _KEYWORDS:
-		highlighter.add_keyword_color(keyword, ThemeProvider.KEYWORD)
+		highlighter.add_keyword_color(keyword, keyword_color)
+	# Type/class/trait/strenum colours: per-name → category → default (strenum holders are added last
+	# so their colour wins over the generic user-class colour).
 	for type_name in _TYPES:
-		highlighter.add_keyword_color(type_name, ThemeProvider.TYPE)
+		highlighter.add_keyword_color(type_name, SyntaxColors.type_color(type_name))
 	for class_name_str in project_classes:
-		highlighter.add_keyword_color(class_name_str, ThemeProvider.TYPE)
+		highlighter.add_keyword_color(class_name_str, SyntaxColors.user_class_color(class_name_str))
+	for trait_name in trait_names:
+		highlighter.add_keyword_color(trait_name, SyntaxColors.trait_color(trait_name))
+	for strenum_name in strenum_names:
+		highlighter.add_keyword_color(strenum_name, SyntaxColors.strenum_color(strenum_name))
 	_color_document_symbols(highlighter, doc_text)
 	# Color regions take precedence over keywords (strings/comments win).
 	highlighter.add_color_region("\"", "\"", ThemeProvider.STRING)
@@ -44,11 +53,13 @@ static func create(doc_text: String = "", project_classes: PackedStringArray = P
 static func _color_document_symbols(highlighter: CodeHighlighter, doc_text: String) -> void:
 	if doc_text.is_empty():
 		return
+	var member_color := SyntaxColors.member_color()
+	var number_color := SyntaxColors.number_color()
 	var enums := DocumentScanner.enum_values(doc_text)
 	for enum_name in enums:
-		highlighter.add_keyword_color(enum_name, ThemeProvider.TYPE)
+		highlighter.add_keyword_color(enum_name, SyntaxColors.user_class_color(enum_name))
 		for value in enums[enum_name]:
-			highlighter.add_keyword_color(value, ThemeProvider.MEMBER)
+			highlighter.add_keyword_color(value, member_color)
 	for item in DocumentScanner.local_symbols(doc_text):
 		if item.kind == CompletionItem.Kind.CONSTANT:
-			highlighter.add_keyword_color(item.text, ThemeProvider.NUMBER)
+			highlighter.add_keyword_color(item.text, number_color)
