@@ -8,6 +8,27 @@ Native and exclusively Dark mode focused.
 
 ---
 
+# Knowledge base layout (read this first)
+
+Project knowledge is split across three in-repo, version-controlled files:
+
+- **`CLAUDE.md`** (this file) — always-loaded durable context: project rules,
+  architecture map, gotchas, the diagnostics mechanism, and standing decisions.
+  Keep it lean.
+- **`DEVLOG.md`** — the detailed, dated implementation history (how each feature
+  was built: class/method/regex names, verification notes). **Read it on demand**
+  when you need the blow-by-blow on a specific feature; do not load it for every
+  task.
+- **`TODO.md`** — forward-looking candidate features (not started until explicitly
+  discussed and planned).
+
+**RULE: Never create external memory files** (e.g. `~/.claude/.../memory/`,
+`MEMORY.md`). All durable project knowledge stays in-repo — in this file or
+`DEVLOG.md`. When a decision is made, add a dated entry to `DEVLOG.md`; if it
+changes a standing rule/decision, also update the relevant section here.
+
+---
+
 # Git workflow
 
 - **Never create branches in this project.** Work directly on `master`.
@@ -55,7 +76,8 @@ Input.is_action_just_pressed("move_left")
 Input.is_action_just_pressed(InputActions.MOVE_LEFT)
 ```
 
----
+Signals are stricter: reference them **directly** (`pressed.connect(cb)`,
+`pressed.emit()`) — never by name, not even as a `StringName`.
 
 ## SRP decoupling rule
 Follow the Single Responsibility Principle (SRP) to keep everything as decoupled
@@ -74,6 +96,11 @@ data from logic, process arrays of data) when it makes sense. Applies to
 GDScript, Rust, and any other layer. Never append new concerns to an existing
 class — create a new focused class instead.
 
+## Pre-build UI in scene files, not runtime from scripts
+For easier UI visualization and customization, whenever it makes sense, build UI
+scenes and refer to nodes using Godot unique access (the `%` mark), not scene-tree
+node paths.
+
 ---
 
 # Validate after every change (headless parse check)
@@ -84,868 +111,182 @@ Run headless to catch syntax/parse errors after changes:
 C:\Users\User\Documents\Godot\exe\Godot_v4.6.1-stable_win64.exe --headless --editor --quit
 ```
 
----
-
-# Pre-build UI in scene files, not runtime from scripts
-
-For easier UI visualization and customization, whenever it makes sense, build UI scenes and refer node using Godot unique access (throug % mark), not using scene tree node paths. 
+**GOTCHA: `--editor --quit` can exit 0 _with_ script parse errors — check
+**stderr**, not just the exit code.** (See more headless gotchas below.)
 
 ---
 
-# Ongoing notes & decisions
+# Architecture map (current)
 
-- **RULE: Never create external memory files.** Do not write to any out-of-repo
-  memory store (e.g. `~/.claude/.../memory/`, `MEMORY.md`). All durable project
-  knowledge — decisions, conventions, context worth remembering — goes in this
-  CLAUDE.md, in-repo and version-controlled.
+Standalone Godot 4.6 app; **pure GDScript**; code intelligence is our **own
+in-process introspection engine** (no LSP — see standing decisions). SRP-decoupled:
+downward calls, upward signals; controllers never call each other — `main/editor_shell.gd`
+is the only coordinator.
 
-Append focused, dated entries below as decisions are made.
+- `core/` — `Settings` autoload (ConfigFile) + key constants; shortcut system
+  (`ShortcutActions`/`ShortcutDefaults`/`ShortcutRegistry`); `SessionStore`;
+  `SyntaxColorStore`; `DebugLog`.
+- `theme/` — `ThemeProvider` (Rider/Darcula-inspired dark palette),
+  `GdScriptHighlighterFactory`, `SyntaxColors` resolver, `diagnostic_icons`.
+- `documents/` — `EditorDocument` (data), `DocumentStore` (open-set source of
+  truth), `DocumentSaver` (file write).
+- `intel/` — the completion/intel engine (all runtime introspection, synchronous,
+  no editor): `ClassDbIndex`, `BuiltinTypeMembers`, `ProjectClassIndex`,
+  `DocumentScanner`, `TypeResolver`, `CompletionEngine` (orchestrator),
+  `CompletionItem` (+ mapper), `variant_type_names`, and trait parsing
+  (`trait_block` / `trait_block_parser` / `trait_index`).
+- `features/` — controllers (Nodes) + pure helpers: completion, auto-save,
+  auto-type, auto-format/spacing, find/search, diagnostics (`gdscript_checker`,
+  `diagnostic_parser`, `gd_linter`, `diagnostics_controller`, `quick_fix` /
+  `signal_call_fix`, `trait_collision`, `project_diagnostics_runner`), traits
+  (`trait_mirror` / `trait_sync` / `trait_controller`), sugar (`match_fill`,
+  `new_line_sugar`, `enum_strenum_convert`, string-enum), `editor_group_tree`.
+- `ui/` — `CodeEditorView` (a `CodeEdit` per doc), `EditorGroup` (split-panel
+  leaf), `TabStrip`, `ProjectFileTree`, `StatusBar`; panels (`settings_panel`,
+  `find_bar`, `search_panel`, `problems_panel`, `docs_overlay`); dialogs
+  (`PopupWindow` base + rename / file-name / color-picker); context menus
+  (tab / file / editor / quick-fix).
+- `main/` — `editor_shell.gd` / `.tscn`: the thin coordinator (`run/main_scene`).
 
-## 2026-06-14 — MVP scaffold (editing shell + LSP autocomplete)
+**Code intelligence behaviour:** members resolve up the `extends` chain
+(user → user → … → ClassDB; `class_name` with no `extends` defaults to
+`RefCounted`). Source comes from **live open buffers** via a text provider, so
+unsaved edits complete immediately. Member access resolves the receiver as a
+**chain**, hop-by-hop, to the final type's members.
 
-Architecture confirmed: **standalone** Godot 4.6 app; code intelligence from
-Godot's built-in **GDScript LSP** (WebSocket, default `127.0.0.1:6005`); **pure
-GDScript** first (Rust gdext deferred). Plan:
-`~/.claude/plans/lets-design-this-godot-keen-mountain.md`.
+**Startup:** opens `EditorShell.DEFAULT_PROJECT_DIR` and restores the previous
+session (open files, active tab, per-file caret, and split layout).
 
-Implemented, SRP-decoupled (downward calls, upward signals; controllers never
-call each other):
-- `core/` — `Settings` autoload (ConfigFile) + `SettingsKeys` + `ShortcutActions`.
-- `theme/` — `ThemeProvider` (dark palette) + `GdScriptHighlighterFactory`.
-- `documents/` — `EditorDocument` (data) + `DocumentStore` (open-set source of truth).
-- `ui/` — `CodeEditorView` (CodeEdit per doc), `TabStrip`, `ProjectFileTree`, `StatusBar`.
-- `lsp/` — `LspTransport` (WebSocketPeer + Content-Length framing), `LspClient`
-  (JSON-RPC: initialize/didOpen/didChange/didClose/completion/diagnostics),
-  `LspServerLauncher` (optional, unused for now), `LspKeys`, `LspUri`,
-  `map/` `LspPositionMapper` (UTF-16) + `LspCompletionMapper`.
-- `features/` — `CompletionController` (MVP highlight) + `SyncController`.
-- `main/` — `editor_shell.gd/.tscn` thin coordinator; set as `run/main_scene`.
-
-Validated: headless parse + app boot both clean (exit 0, no errors). NOT yet
-exercised end-to-end: the live LSP completion round-trip (needs a running Godot
-editor hosting the language server for the opened project).
-
-**Runtime-verify items (carried from plan):**
-- Whether `--headless --editor` keeps the LSP enabled (else launch a normal editor
-  for the endpoint via `LspServerLauncher`).
-- LSP WebSocket framing: assumed `Content-Length:` header per text frame —
-  confirm against a real Godot LSP.
-- Async completion: options are applied after the round-trip via
-  `update_code_completion_options(true)`; confirm the popup still shows.
-- `JSONRPC` is a native Godot class — never name a const/member `JSONRPC`
-  (we use `LspKeys.JSON_RPC`).
-
-**Not yet built (next phases):** inline diagnostics (`DiagnosticsController`),
-settings panel UI, hover/signature/go-to-def, command palette, Rust gdext.
-
-### Follow-up fixes (2026-06-14)
-- **Startup opens a default project**: `EditorShell.DEFAULT_PROJECT_DIR =
-  C:/Users/User/Documents/Godot/stronghold`, loaded in `_restore_last_project()`.
-- **GOTCHA — blank editor**: a code-built child Control needs
-  `set_anchors_and_offsets_preset(PRESET_FULL_RECT)`, NOT `set_anchors_preset(...)`.
-  Anchors-only leaves offsets at 0 → the `CodeEdit` stayed `0x0` and drew nothing
-  when a file was opened while the app was idle (no later layout pass to resize it).
-  Reproduced reliably only with realistic timing (open after ~1.5s idle), not when
-  files were opened at startup frame 0. Verify rendering by snapshotting a real
-  frame: `get_viewport().get_texture().get_image().save_png(...)`.
-
-### ARCHITECTURE PIVOT (2026-06-14) — dropped LSP, built our own in-process engine
-**Why:** requiring a separate running Godot editor to host the LSP defeats the
-purpose of a *standalone* app. The engine's GDScript completion
-(`GDScriptLanguage::complete_code`) is editor/tools C++ and is **not exposed** to
-GDScript or GDExtension, so it cannot be embedded. So we build our own using
-runtime introspection — which our app has because it IS a Godot app.
-
-Confirmed by probe (kept for reference): Godot 4's LSP is **raw TCP + Content-Length
-framing** (NOT WebSocket — that was Godot 3), and `--editor --headless` DOES host it
-on `127.0.0.1:6005`. We chose not to depend on it.
-
-**`lsp/` and `features/sync_controller.gd` were deleted.** New `intel/` package
-(all runtime, no editor, synchronous):
-- `class_db_index` — engine class members via `ClassDB` (works at runtime; cached).
-- `builtin_type_members` — curated members for built-in Variant types (Vector2,
-  String, Array, …) which are NOT in ClassDB.
-- `project_class_index` — scans project for `class_name` + `extends`.
-- `document_scanner` — regex scan of one document (symbols, extends, local var types).
-- `type_resolver` — receiver-before-`.` → type (`self`, ClassName, typed local var).
-- `completion_engine` — global vs member completion orchestration.
-- `completion_item` / `completion_item_mapper` — data + CodeEdit option mapping.
-`CompletionController` is now synchronous (engine call → CodeEdit options).
-StatusBar shows `Autocomplete: on/off` (was LSP status).
-
-**Verified end-to-end** (headless snapshot of the real popup): `self.` lists the
-script's members; `var x: Sprite2D` → `x.` lists 508 ClassDB members incl.
-`texture`/`position`; global context ~1633 items. ClassDB introspection confirmed
-available in a non-editor runtime.
-
-**User types are first-class (2026-06-14):** members resolve recursively up the
-`extends` chain (user -> user -> ... -> engine class; cycle-guarded, terminates at
-ClassDB which already lists inherited native members). `class_name` with no
-`extends` defaults to `RefCounted`. The engine reads source from **live open
-buffers** via a text provider (`EditorShell._provide_document_text` -> DocumentStore),
-so unsaved edits in any tab complete immediately; the project index is refreshed on
-document open and save (`ProjectClassIndex.update_file`). Verified: `var c: Creature`
--> `c.` shows own `current_life` + inherited `get_class`; `_Thing.` shows its consts;
-an unsaved `injected_member` is visible across tabs.
-
-### Type-aware chain resolution (2026-06-14) — the "Rider feeling"
-Every member now carries a resolved `type_name`, so member access resolves the
-receiver as a CHAIN hop-by-hop and lists the final type's members:
-- `CompletionItem.type_name`; `intel/variant_type_names.gd` maps Variant.Type
-  (+object class hint) → type name.
-- `ClassDbIndex` fills property types and method **return** types.
-- `DocumentScanner` captures `var x: T`, `const x: T`, `func f() -> T`.
-- `BuiltinTypeMembers` is now member→type (e.g. `Vector2.normalized` → `Vector2`).
-- `CompletionEngine`: `_re_chain` extracts the receiver expression, `_split_chain`
-  splits hops honouring parens, `_resolve_head_type` resolves the head (self / class
-  / typed-or-inferred local / inherited property), then each hop walks
-  `_type_of_member`.
-Verified headless: `position.` (inherited Node2D prop) → Vector2 members;
-`velocity.normalized().` → Vector2; `get_parent().` → Node (return type);
-`c.combat_creature_target.` → Creature (user chain); real-file `current_position.`
-→ Vector2 popup captured.
-
-### Rider-feel batch (2026-06-14)
-- **As-you-type trigger**: `CodeEditorView._maybe_autocomplete` requests completion
-  on every identifier char, `.`, or `=` (CodeEdit only auto-triggers on prefix chars,
-  so typing letters showed nothing before).
-- **Enum / 3rd-level**: `GE.DIRECTION.SOUTH` resolves — user-class enum members carry
-  a qualified `Class.Enum` type; `_collect_members` returns enum values for any
-  `"X.Y"` type. `DocumentScanner.enum_values` strips `#` comments first.
-- **Type-inferred `=`**: `var x: GE.DIRECTION =` (caret after `=`) offers the declared
-  type's members (`_re_assign` + `_resolve_type_expression`). Current-doc enums are
-  qualified via the doc's `class_name`.
-- **Ranking**: `CompletionItem.location` (LOC_LOCAL 0 / LOC_USER 512 / LOC_NATIVE 1024)
-  → CodeEdit completion location; current-doc symbols rank above project user code
-  above engine/native API. Case-insensitive matching is CodeEdit's built-in behaviour.
-- **Theme**: `ThemeProvider` palette is now JetBrains Rider (Darcula) inspired
-  (#2b2b2b bg, orange keywords, blue types, gold methods, purple members).
-- **Debug log**: gated by `debug/log_enabled` setting (default true); `DebugLog.set_enabled`.
-  Keep + expand logging as features land; flip default to false later.
-
-### DONE (2026-06-16) — match-on-enum case completion (Rider "fill switch")
-Inside a `match <subject>:` block whose subject resolves to an enum, completion offers **all the
-enum's entries fully-qualified** (`Direction.NORTH`, …) as case suggestions, ranked first.
-`CompletionEngine`: `complete()` (restructured to early-return for type/chain positions) prepends
-`_match_case_completions` to the global pool. `_match_subject(text, line)` walks up to the first
-line at a *smaller* indent (`_indent_of`) and returns its `match …:` subject (regex
-`_re_match_header`) or "" if that line isn't a match header; `_expression_type` resolves the
-subject's type; `_enum_cases` yields `EnumName.VALUE` items (current-doc enum via
-`DocumentScanner.enum_values`, or `Class.Enum.VALUE` via the project index). No false positives
-outside a match or for non-enum subjects. Verified (unit, current-doc + cross-class).
-
-### DONE (2026-06-16) — fill ALL match cases (Ctrl+. context action)
-`Ctrl+.` (the same `QUICK_FIX` action) is now a general **context action**: it first tries a lint
-auto-fix on the caret line, and if none applies and the caret is on/inside a `match <enum>:` block,
-it **generates a `pass`-bodied case branch for every enum value not already present**. Pieces:
-`CompletionEngine.match_header_line(text, caret)` (returns the enclosing `match …:` line — walks up
-*descending through* intervening case/body indents, so it works from the header or deep inside a
-nested block) + `match_case_values(text, header)` (the qualified values, reusing `_enum_cases`);
-`features/match_fill.gd` (PURE) splices the missing cases after the last body line of the block
-(skips values already written, no duplicates) and returns `{text, caret_line}` (caret on the first
-new `pass`); shell `_fill_match_cases` applies it via `set_document_text`. Verified: header
-detection (own line / deep-nested / none), value resolution, full + partial + all-present fills, and
-an e2e (Ctrl+. on a `match x:` header fills D.A/D.B/D.C through the real shell).
-
-### DONE (2026-06-16) — dotted type capture (`var d: GE.DIRECTION`, `-> Foo.Bar`)
-`DocumentScanner` type captures (`_re_var`, `_re_const`, `_re_func` return, and `var_type`'s
-re_typed) now use `[A-Za-z_][\w.]*` instead of a single identifier, so a **dotted type resolves to
-its full name** (`GE.DIRECTION`, `Foo.Inner`) instead of just the first segment (`GE`). `[\w.]`
-stops at `[`, so a typed collection still captures the outer type (`Array[int]` → `Array`); simple
-types are unchanged. This is what makes the match-on-enum feature (and any chain on a
-`Class.Enum`/nested type) work for the project's common `Class.Enum` style. Verified: var/const/func
-dotted + simple + collection captures, and cross-class `match` cases. Trade-off: `enum_var.` now
-lists the enum's values rather than the class's members — semantically it's an int, but dotting an
-enum value is rare and the common cases win.
-
-### Completion popup behaviour (2026-06-14) — CodeEdit quirks
-Probed CodeEdit headlessly (create CodeEdit, set text/caret, add options,
-`update_code_completion_options(true)`, read `get_code_completion_options()` /
-`get_code_completion_selected_index()`):
-- CodeEdit completion matching IS case-insensitive (`sou` matches `SOUTH`).
-- **An empty-word popup only shows if the char before the caret is in
-  `code_completion_prefixes`.** So `=` / `(` / `:` are now prefixes (enables the
-  `var x: T =` popup and call/type-hint popups). For Ctrl+Space anywhere,
-  `CodeEditorView._force_completion` TEMPORARILY adds the preceding char to the
-  prefixes, requests (synchronous), then restores them.
-- `request_code_completion(true)` is synchronous (options available immediately).
-- Script `_gui_input` runs before CodeEdit's native handler, so accepting the event
-  there is authoritative: Ctrl+Space → `_force_completion`; typing `.` while a
-  suggestion is highlighted → `confirm_code_completion()` + insert `.` (Rider-style
-  accept-and-continue). Verified Ctrl+Space dispatch via `Viewport.push_input`.
-- As-you-type: `_maybe_autocomplete` requests on each identifier char / `.` / `=`.
-
-### Batch (2026-06-14) — assignment hierarchy, type-hints, session, autofix, colors
-- **`=` hierarchy**: after `=` the completion offers the declared type FIRST
-  (`GE.DIRECTION`), then enum values inserted fully-qualified
-  (`GE.DIRECTION.NORTH` via `CompletionItem.insert_text`) — bare `= NORTH` is invalid.
-- **`:` type-only**: in a type-hint position (`var x:`, param `: `, `-> `) only types
-  are offered (project classes + `GdScriptLexicon.BUILTIN_TYPES` + ClassDB), no
-  locals/keywords. Detected by `_re_type_decl/_param/_return`.
-- **Session persistence**: `core/session_store.gd` (ConfigFile `user://session.cfg`)
-  saves open files / active / per-file caret; `EditorShell._restore_session` reopens
-  them on launch. Saved on tab open/close/active-change, a 4s autosave Timer, and
-  `NOTIFICATION_WM_CLOSE_REQUEST` (with `set_auto_accept_quit(false)`). `_restoring`
-  guard avoids save-churn during restore.
-- **Typing auto-fix**: `CodeEditorView._apply_typing_fixes` collapses a just-typed
-  mid-line double space (skips leading indentation and string/comment context via
-  `_in_string_or_comment`). Conservative; more fixes can be added here.
-- **Colors**: `member_variable_color` DOES work (colors `.member`); the old
-  `#9876aa` just read gray. Members/enum-member access now `#d98fd6` (vivid magenta),
-  numbers/constants `#6cb6ff`. CodeHighlighter can't semantically detect enum
-  *declaration* names (no `.`), so those stay default fg — a known limit.
-
-### Batch (2026-06-14) — semantic colors, enum `=` auto-insert, func parens
-- **Semantic highlighting**: `GdScriptHighlighterFactory.create(doc_text, project_classes)`
-  also colors document enum names + project class names (TYPE/blue), enum VALUES
-  (MEMBER/magenta) and consts (NUMBER) by adding them as keyword colors — fixes the
-  "enum declaration names/values are gray" gap CodeHighlighter can't do itself. Built at
-  `_create_view`, rebuilt in `_save_active` so new symbols color on save.
-- **Enum `=` auto-insert**: on `=` in `var x: <EnumType> =` the controller does NOT show
-  a type-choice popup; `CompletionEngine.enum_assignment_type` detects the enum and
-  `CompletionController._insert_enum_path` inserts ` GE.DIRECTION.` then re-requests → the
-  value popup. The old assignment-popup branch was removed from `complete()`; non-enum `=`
-  falls through to global completion.
-- **Function declaration UX** (`CodeEditorView`): completion is suppressed while typing a
-  func name (`^\s*func\s+\w*$`) or a param name (`...([^):]*$`). A space right after
-  `func name` becomes `name()` with the caret between the parens (`_complete_func_parens`).
-
-**Known limits (next):** method-arg / `:=` inference only covers `Type(...)` and
-`Type.new()` forms; built-in member tables are a curated subset; typed-collection
-element types (`Array[Debuff]` → element) not unwrapped; inner classes and native-class
-enum values not handled.
-GOTCHA: after adding a new `class_name` script, run `--editor --quit` once to
-refresh `.godot/global_script_class_cache.cfg`, else game runs fail to find it.
-GOTCHA: `--editor --quit` can exit 0 WITH script parse errors — check **stderr**, not
-just the exit code, when validating.
+**Default shortcuts** (all rebindable in settings): `Ctrl+S` save · `Ctrl+O` open
+· `Ctrl+,` settings · `Ctrl+F` find/replace · `Ctrl+Shift+F` project search ·
+`F12` go-to-def · `F2` rename · `Ctrl+.` quick-fix / context action ·
+`Ctrl+Shift+M` problems panel · `Ctrl+Shift+B` project scan · `Alt+Home` docs
+overlay (`Esc` closes).
 
 ---
 
-# Roadmap (TODO.md) — decisions & progress
+# Standing decisions (the "why" — don't re-litigate)
 
-Full evaluation/roadmap (5 phases): `~/.claude/plans/lets-design-this-godot-keen-mountain.md`.
+- **No LSP; our own in-process intel engine.** Requiring a separate running editor
+  defeats a *standalone* app, and `GDScriptLanguage::complete_code` is editor-only
+  C++, not exposed to GDScript/GDExtension. We use runtime `ClassDB` introspection
+  instead (confirmed available in a non-editor runtime). _Reference:_ Godot 4's LSP
+  is **raw TCP + Content-Length framing** (not WebSocket; that was Godot 3), hosted
+  by `--editor --headless` on `127.0.0.1:6005` — we chose not to depend on it.
+- **`struct` = plain GDScript classes** (no struct keyword, no Dictionary masking).
+  A Dictionary backend gives no value-semantics advantage (both are reference
+  types) and adds a huge `p.x` ↔ `p[&"x"]` masking burden. A `class_name` with
+  typed `var` fields gives `p.x` + autocomplete + type-safety natively. Masking is
+  dropped / off the critical path.
+- **Traits = synced `#region` mixins** (NOT interfaces — they share concrete code,
+  no conformance contract). A trait is defined in its own `.gd` as
+  `#region @trait Name … #endregion`; implementers carry a **read-only mirror**
+  headed `#region @trait Name (from res://path.gd)`. Saving the definition file
+  re-syncs every mirror project-wide. Pure GDScript (regions are comments); all
+  magic is IDE-side. Gated by `editor/traits_enabled`.
+- **String-enums** = a global `class_name` holding `StringName` consts
+  (`Direction.south`); value = `to_snake_case(Enum) + "_" + to_snake_case(member)`
+  (prefixed to avoid key collisions). Recognized as enums for completion. The
+  `strenum Name: a, b` form is one-way sugar that expands to the holder class.
+- **Rust (gdext) deferred.** GDScript-only unless a feature makes a Rust layer a
+  strong necessity; keep notes on how a Rust layer *would* work meanwhile.
+- **Typing transforms rejected as unsafe** (don't rebuild without a new trigger
+  key): `=`→`+` and `8`→`*` (collide with assignment / the digit 8), and `1`→`!`
+  (a bare `1` is valid wherever unary `!` fits). Only the safe input-shifting subset
+  ships (`7`→`&&`, `\`→`||`, default off).
 
-## Phase 1 — Language differentiator
+---
 
-**DECISION: `struct` = plain GDScript classes (no struct keyword, no Dictionary masking).**
-Why: a Dictionary is *also* a reference type, so a Dictionary backend gives **no
-value-semantics advantage** over a class — it only adds a huge masking burden (every
-`p.x` ↔ `p[&"x"]` site). A plain class gives `p.x` + autocomplete + type-safety
-**natively** in stock Godot, and the `intel/` engine already resolves `class_name`
-members today. So `class_name Debuff` ("waiting for struct support") just needs typed
-`var` fields. The XL struct centerpiece is therefore **dropped**; masking is off the
-critical path. (Godot has no true value types for custom data anyway — Dictionary/Array/
-class are all reference types.)
+# Gotchas & hard-won lessons
 
-**DONE — one-line returning func (`=>`).** Pure typing transform (no masking): typing
-`=>` at the end of a func signature → `: return ` with caret after `return `. GDScript
-natively allows one-line bodies (verified: `func f(): return x` parses), so the result
-runs in stock Godot. `CodeEditorView._expand_oneline_func` (regex `_re_oneline_func`),
-runs first in `_apply_typing_fixes`; preserves an existing `-> Type`; skipped in
-strings/comments. Limit: typed-Dictionary return types (`-> Dictionary[K, V]`) with a
-comma aren't matched by the signature regex.
+**Validation / headless**
+- `--editor --quit` can exit 0 *with* parse errors — check **stderr**, not just the
+  exit code.
+- After adding a new `class_name`, run `--editor --quit` once to refresh
+  `.godot/global_script_class_cache.cfg`, else game runs fail to find it.
+- `--script` runs do NOT register autoload globals (`Settings`) — any class
+  referencing an autoload fails to compile there. Verify autoload-dependent code via
+  a normal scene run (`exe --path <proj> res://scene.tscn`), not `--script`.
+- A headless run that "hangs" is usually a scene whose root **script failed to
+  load** → `_ready` never runs → nothing calls `quit()`. Suspect a parse error
+  (check stderr) before suspecting deadlock.
+- Verify rendering by snapshotting a real frame:
+  `get_viewport().get_texture().get_image().save_png(...)`.
 
-**DONE (sugar) / string-enums.** A string-enum = a global `class_name` holding
-`StringName` consts, accessed by name (`Direction.south`); values are StringName.
-Sugar shipped: `StringEnumExpander` + `CodeEditorView._try_expand_strenum` (on Enter).
-`Direction.` value completion already works (class-member completion). Verified the
-generated holder parses in stock Godot. String-enum var-level type-safety was superseded by auto-type-by-value (below): a
-`var bp := BodyPart.head` is rewritten to `var bp: StringName = BodyPart.head`, so `bp.`
-correctly offers StringName members (the old wrong-`Direction`-instance inference is moot).
-Deeper "constrained-to-Direction-values" tracking is intentionally NOT done (no native
-GDScript way to type a var as a string-enum). Original spec below.
+**GDScript / typing**
+- `editor_shell.gd` has **no `class_name`**, so a var typed `Control` makes every
+  `shell._x` access a `Variant` → `var d := shell._x.foo()` is a parse error
+  (`:=` on Variant). Use explicit `var d: T = …`.
+- GDScript **lambdas capture locals by value** — `signal.connect(func(): got = true)`
+  never updates an outer local; use a **member** var (captured via `self`) for
+  signal flags in tests.
+- A helper returning untyped `Array` makes `arr[i]` a Variant → `:=` on an
+  expression using it fails to infer. Return a typed `PackedStringArray` / `Array[T]`.
+- Pass `Array[String]` (not `PackedStringArray`) when a helper appends to a list
+  **by reference** — packed arrays are copy-on-write and appends may not propagate.
+- `JSONRPC` is a native Godot class — never name a const/member `JSONRPC`.
 
-**DONE — auto type-by-value.** On line-leave (or focus-out), an untyped/inferred
-`var`/`const` is rewritten to an explicit type inferred from its value:
-`var v := Vector2(1,2)` → `var v: Vector2 = Vector2(1,2)`. `CompletionEngine.infer_type`
-/ `rewrite_untyped_declaration` (literals, `Type(...)`/`Type.new()`, and clean
-identifier/member/call chains via the existing resolver; skips operators/indexing/
-comments and already-typed lines). Driven by `CodeEditorView.line_left` →
-`AutoTypeController` (deferred) → `CodeEditorView.apply_explicit_type` (`set_line`).
-Toggle `editor/auto_type_by_value` (default on). Caveat: the inferred type is exact
-(e.g. `Sprite2D`, not `Node2D`) — standard typed-language narrowing.
+**CodeEdit / UI**
+- A code-built child Control needs `set_anchors_and_offsets_preset(PRESET_FULL_RECT)`,
+  NOT `set_anchors_preset(...)` — anchors-only leaves offsets 0 → a 0×0 control that
+  draws nothing if no later layout pass resizes it. (Relatedly: anchor the dock
+  **holder**, not the active group, or a collapsed split leaves it 0-height.)
+- CodeEdit's empty-word completion popup only shows if the char before the caret is
+  in `code_completion_prefixes` (so `=`/`(`/`:` are added as prefixes; Ctrl+Space
+  temporarily adds the preceding char). `request_code_completion(true)` is
+  synchronous. Script `_gui_input` runs **before** CodeEdit's native handler.
+- CodeEdit emits `text_changed` **deferred** (end of frame) — a synchronous test
+  reads stale text; await a frame after a keypress.
+- RMB is handled in `CodeEditorView._gui_input`; `context_menu_enabled = false`
+  disables CodeEdit's built-in menu in favour of ours.
+- A plain `Window` has **no built-in Escape-to-close** — extend
+  `ui/popup_window.gd` (`PopupWindow`).
 
-### DONE (2026-06-15) — Traits (synced `#region` mixins; the interface replacement)
-**Decision (supersedes the dropped `@implements` idea):** a "trait" = a shared code block
-kept in sync across files via named `#region`s. It is a **trait/mixin** (shares concrete
-code), NOT an interface (no contract/conformance). Pure GDScript — regions are comments, so
-the mirrored code runs in stock Godot; all magic is IDE-side.
-- **Source of truth:** a trait is **defined in its own `.gd` file** as
-  `#region @trait Name` … `#endregion`. Implementers carry a **read-only copy** whose header
-  records the source: `#region @trait Name (from res://path.gd)`. The `(from …)` suffix is
-  the discriminator (definition vs mirror) and the re-sync/jump anchor.
-- **Option A — self-contained traits** (chosen): a trait references only its own vars/methods
-  + engine API (the def file parses standalone). Option B (traits that call required host
-  members → conformance check) is deferred to the diagnostics phase.
-- **Vars allowed.** A trait may declare `var`s with defaults (no `_init` in a trait v1).
-  Member-name collisions with the host (or another trait) are a duplicate-decl parse error —
-  the collision/conformance **diagnostic is future work** (rides Phase 5).
-- **Import:** typing `#t` (optionally `#t Partial`) on a line offers a trait menu
-  (completion popup); on Enter, `#t Name` expands to the read-only mirror block.
-- **Sync model:** on **save of a trait-definition file**, every mirror project-wide is
-  re-synced to the canonical body (open tabs updated + persisted, closed files written +
-  re-indexed). Re-entrancy guarded (`TraitController._propagating`).
-- **Read-only:** edits aimed inside a mirror **body** are swallowed in `_gui_input`
-  (`_caret_in_mirror` + `_is_editing_key`); the `#region`/`#endregion` marker lines stay
-  editable so a mirror can be removed. Best-effort (covers typing/Backspace/Delete/Enter/
-  Tab/paste/cut); selection-spanning edits not guarded.
-- **SRP pieces:** `intel/trait_block.gd` (data), `intel/trait_block_parser.gd` (pure parse of
-  `@trait` blocks → defs/mirrors + spans), `intel/trait_index.gd` (project catalog of
-  definitions = source of truth), `features/trait_mirror.gd` (pure: block text + `#t`
-  recognition), `features/trait_sync.gd` (pure: rewrite a file's mirrors from a name→body
-  map), `features/trait_controller.gd` (Node: menu/expand/propagate, injected IO callables).
-  `CodeEditorView` emits `trait_import_requested`/`trait_expand_requested`, holds a trait-name
-  provider + mirror ranges, and gains `insert_trait_block`. Gated by `editor/traits_enabled`
-  (default on; settings toggle). Wired in shell: `_setup_traits`, `_persist` →
-  `on_file_saved`, rebuilt on folder change.
-- **Verified:** pure-layer unit tests (parser/mirror/sync/index) + an e2e through the real
-  shell — `#t Damageable`+Enter inserts the mirror; editing+saving the def re-syncs the open
-  host's mirror; read-only covers the body line, not the markers. Final parse-check clean.
-- **Known limits / next:** Option B (required-host-members + conformance warning), collision
-  diagnostic, orphan/rename handling of dangling mirrors, and a detach/override escape hatch
-  are all deferred (most are diagnostics-phase work). `#t` menu shows after the first letter
-  (CodeEdit empty-word popup needs a prefix char); two-Enter to expand when the popup is open
-  (consistent with the strenum expander).
+**Drag & drop**
+- Godot's drop search climbs the parent chain but **stops at the first control with
+  `mouse_filter == STOP`** (`CodeEdit` / `TabBar` / plain `Control` default to STOP;
+  only `Container`s default to PASS). So a `Container` drop target sitting under a
+  STOP child never receives the drop — the STOP child must implement
+  `_can_drop_data` / `_drop_data` itself (or forward the drop up via signal).
+- Drag/drop e2e (headless): `InputEventMouseMotion.relative` MUST be set per motion
+  (drag detection accumulates it); set `get_window().size` (headless defaults to
+  64×64); the drop **position** is unreliable (DummyDisplayServer pins the mouse to
+  `(0,0)`) so verify edge/target via a direct `accept_drop(global_pos, …)` call, not
+  the simulated landing point; moving a doc out can empty + free its source group
+  (don't hold a stale group reference across a move).
 
-## Phase 2 — Editor foundation
+---
 
-**DONE — auto-save.** Debounced: ~1.5s after the last edit, modified documents are
-written to disk. `features/auto_save_controller.gd` (Node; owns only the debounce
-Timer, emits `save_due`; gated by `editor/auto_save`, default on) →
-`EditorShell._autosave_modified` → `_persist` → `documents/document_saver.gd`
-(`save_to_disk`, single-responsibility file write) + `mark_saved` + engine refresh +
-highlighter rebuild. `_save_active` (Ctrl+S / Save button) reuses `_persist`. Verified
-e2e: an edit is on disk ~1.5s later and the `*` dirty flag clears.
+# Diagnostics mechanism (reference)
 
-**DONE — enhanced tab controls (VSCode-style preview tab).**
-- `ProjectFileTree._gui_input` maps mouse buttons → `file_requested(path, Mode)`:
-  LEFT=PREVIEW, MIDDLE=NEW_TAB, RIGHT=FOCUS_OR_OPEN; double-click/Enter (`item_activated`)
-  =NEW_TAB. Folder rows fall through to the Tree (expand/collapse).
-- `TabStrip._gui_input`: MIDDLE-click a tab → `tab_close_requested` (via `get_tab_idx_at_point`).
-- Shell preview state machine (`_preview_path`): left-click opens in ONE reusable preview
-  tab (closing the previous preview); middle/double opens a permanent tab; editing a
-  preview (`_on_view_edited`) or closing it promotes/clears it; permanent tabs are never
-  auto-closed. Verified headless: preview reuse, permanent-keep, promote-on-edit all pass.
-  (Mouse-button *dispatch* itself not headless-tested — verify by clicking.)
-- **Sugar** (one-way expand, like `=>`): `strenum Direction: north, south, east, west`
-  → generates `class_name Direction` + `const north: StringName = &"direction_north"` …
-  + `const all: Array[StringName] = [north, south, …]`. Value =
-  `to_snake_case(EnumName) + "_" + to_snake_case(member)` — **prefixed** to avoid
-  Dictionary-key collisions (matches the `BodyPart`/`body_part_head` convention). Const
-  name preserves the member as typed.
-- **IDE:** recognize these holders as enums (complete `Direction.` → its values); track a
-  var assigned a `Direction.*` value as a "Direction" for completion + type-safety.
-- Entry point is the **enum name** (`Direction.`), NOT value-first global completion
-  (that was rejected).
+- **No GDScript API for structured parse errors.** `GDScript.reload()` returns
+  OK / ERR_PARSE_ERROR (43) only (no line/message). Real diagnostics with line +
+  message come from the CLI:
+  `<godot> --headless --path <proj> --check-only --script res://file.gd`, which
+  prints `SCRIPT ERROR:` + `at: … (res://file.gd:line)` to **stderr**. We spawn it
+  via `OS.execute(read_stderr=true)` (~0.2–1s) on a background thread.
+- **Compiler warnings are NOT reachable headless** — `--check-only` emits no
+  `WARNING:` lines even with warnings enabled in project.godot (it's an editor/LSP
+  path). So "yellow" diagnostics are our **own in-process lints** (`features/gd_linter.gd`)
+  enforcing this file's rules; quick-fixes live in `features/quick_fix.gd`. Extend
+  by adding a rule + regex to `GdLinter` (and a parallel fixer).
+- **Project-wide scan via `--editor --quit` is unreliable** (doesn't report parse
+  errors for loose `.gd` not attached to a scene). Reliable project-wide = one
+  `--check-only` per file (the on-demand batch scanner, `Ctrl+Shift+B`).
 
-**DONE — settings + customizable shortcuts panel.** SRP-decoupled, dark embedded Window.
-- `core/shortcut_actions.gd` (+`OPEN_SETTINGS`) — action StringName ids.
-- `core/shortcut_defaults.gd` — pure data: default binding per action (packed
-  keycode+modifier int, e.g. `KEY_S | KEY_MASK_CTRL`), display order, human labels.
-- `core/shortcut_registry.gd` (RefCounted) — single source of truth: loads defaults then
-  overrides from `Settings` (section `shortcuts`, keyed by action → packed int);
-  `match_action(event)` (compares `event.get_keycode_with_modifiers()`), `display_of`
-  (`OS.get_keycode_string`), `rebind`/`reset` (persist + `binding_changed` signal).
-- `ui/shortcut_capture_button.gd` (Button) — click to arm, captures the next combo that
-  carries a Ctrl/Alt/Meta modifier (bare keys rejected so they can't shadow typing; Esc
-  cancels); emits `captured(packed)`. Knows nothing about actions — the panel wires it.
-- `ui/settings_panel.gd` (Window) — builds toggle rows (Autocomplete/Auto-save/Auto type/
-  Debug logging → `Settings.set_bool`), SpinBox rows (Font/Tab size → `set_int`), and a
-  shortcut row per action (capture button + Reset). Presentation only — writes to Settings/
-  registry and lets the shell react.
-- **Shell wiring**: `_setup_shortcuts()` builds the registry + panel; toolbar gains a
-  right-aligned **Settings** button; `_shortcut_input` now dispatches via
-  `registry.match_action` (Save/Close/Open File/Open Folder/Open Settings all rebindable,
-  Ctrl+, opens settings); `Settings.settings_changed` → `_on_setting_changed` live-applies
-  font size (`_apply_theme`), tab size (per-view `indent_size`), debug log
-  (`DebugLog.set_enabled`). Autocomplete toggle gates `CompletionController` (early
-  `cancel_code_completion`). Verified e2e (normal-scene harness, autoloads active): registry
-  match/rebind/persistence-across-fresh-registry/reset all pass; panel opens + renders
-  (snapshot). GOTCHA: `--script` runs do NOT register autoload globals (`Settings`) → any
-  class referencing an autoload fails to compile there; verify autoload-dependent code via a
-  normal scene run (`exe --path <proj> res://scene.tscn`), not `--script`.
+---
 
-## Phase 3 — typing-assistance batch (in progress)
+# Roadmap status
 
-Many small keystroke helpers from TODO.md. Several TODO items hijack normal keystrokes
-("quick symbols" 2→@, "auto input shifting" 8→*, auto-spaces around `=`/`:`) and are
-flagged "to be discussed" — those are DEFERRED pending a decision on scope/approach (the
-`=`/`:` auto-space ones genuinely need a settle-timer, not per-keystroke: distinguishing
-`=` assignment from `==` at the instant the first `=` is typed is impossible without
-lookahead). Built the unambiguous, low-conflict subset first:
+**Shipped** (full details in `DEVLOG.md`): the intel/autocomplete engine ·
+type-aware chain + enum/`match` completion · traits · auto-save · preview tabs ·
+settings + rebindable shortcuts · the typing-assistance batch · find/replace +
+project search + go-to-def (F12) + rename (F2) · diagnostics (compiler + lint +
+quick-fix + batch scan) · docs overlay (Alt+Home) · file-explorer tools ·
+syntax-colour customization · multi-panel split editor groups.
 
-**DONE (batch 2026-06-15) — safe typing transforms + completion polish.**
-- **Auto `->` return arrow** (`CodeEditorView._expand_return_arrow`, regex `_re_func_sig`):
-  typing `-` right after a func signature's `)` → ` -> ` (caret ready for the type).
-  Requires the line to be a `func name(...)` signature (no false-fire on `var x = foo()-`).
-- **Auto-zero-float** (`_expand_zero_float`): a second `0` directly after `=` (ignoring
-  spaces) → `0.` — `var hp = 0` +`0` → `var hp = 0.`; `var hp = 10` +`0` stays `100`.
-  Both run in `_apply_typing_fixes` (after `_complete_func_parens`, before double-space),
-  skipped in strings/comments.
-- **Hide private members** (`CompletionEngine.hide_private_members`, `_without_private`):
-  `_`-prefixed members are dropped on **external** receivers (`obj.`) but kept for the
-  script's own members (bare `self.` and global/unqualified completion). Setting
-  `editor/hide_private_members` (default on), synced to the engine by the shell + the
-  settings panel toggle. (Engine carries a bool prop, set by the shell — engine stays free
-  of the `Settings` global so it's still testable without autoloads.)
-- **StringName before String** (`_type_completions`): in a type-hint position StringName
-  gets `LOC_NATIVE - 1` so it always ranks just above String (project convention).
-- VERIFIED e2e: typing transforms driven by real key events (push_input) — note CodeEdit
-  emits `text_changed` **deferred** (end of frame), so a synchronous test reads stale text;
-  await a frame after the keypress. Engine filters checked against a synthetic user class.
+**Forward-looking candidates:** `TODO.md`.
 
-**DONE (batch 2026-06-15) — v2/v2i + Dictionary bracket (`CodeEditorView` transforms).**
-- **v2/v2i abbreviations** (`_expand_vector_abbrev` / `_try_vector_token`): `v2`+space →
-  `Vector2 `, `v2i` → `Vector2i` (no space needed). Scoped to a **standalone, non-naming**
-  token (char before the token is non-word; prefix doesn't end in `var/const/func/class/
-  enum/signal` via `_re_naming_tail`, and not a func param name via `_re_func_param_name`)
-  so it never clobbers a var named `v2` or a param. Only v2/v2i for now (v3/v3i trivially
-  added on request). Limit: `v2i` expands immediately on the `i`, so a value-position
-  identifier literally starting `v2i…` would expand — rare, per the explicit spec.
-- **`[` → `{` for Dictionary** (`_dict_bracket_to_brace`): typing `[` to start a Dictionary
-  declaration's value swaps to `{}` (caret between braces, auto-brace pair handled).
-  Triggers only when the prefix is a `var/const NAME: Dictionary…` decl (`_re_dict_decl`)
-  AND the `[` directly follows `=` — so indexing (`d[0]`) and non-dict literals are
-  untouched. Limit: same-line decl only (cross-line `d = [` would need engine type lookup).
-
-**DONE (batch 2026-06-15) — auto-spaces (settle-timer).** A debounced line re-spacer:
-`features/spacing_formatter.gd` (PURE, stateless) normalizes assignment `=` → ` = ` and
-`var/const NAME:type` → `NAME: type`; leaves comparison/compound/`:=`/`=>` and (for safety)
-any line containing a string/comment untouched. `features/auto_format_controller.gd` (Node,
-0.6s debounce, gated by `editor/auto_space`) emits `format_due`; `EditorShell._format_active_line`
-runs the formatter on the active line, tracking the caret with a U+FFFF marker (the formatter
-only adds/removes spaces, so the marker survives positionally — `EditorShell._CARET_MARK`,
-`CodeEditorView.apply_formatted_line`). Settle-timer (not per-keystroke) is what makes `=` vs
-`==` reliable: the formatter sees the COMPLETE operator after typing pauses. Verified: 20
-formatter unit cases + caret-tracking integration (caret at end/start, idempotent).
-
-**DONE (batch 2026-06-15) — quick-symbols (default OFF).** `CodeEditorView._quick_symbol`:
-a digit typed as the first **non-whitespace** char of a line → its US-keyboard shifted symbol
-(`_DIGITS`→`_SYMBOLS`, index-aligned: `2`→`@`, `3`→`#`…), for typing `@export`/`#` without
-Shift. Gated by `editor/quick_symbols` (default off, since it overrides plain digit-at-line-
-start). Verified: off=no-op; on → `@`/`#`, works after indentation, mid-line digits untouched.
-
-**DONE (batch 2026-06-15) — input-shifting (safe subset, default OFF).** User chose the
-"logical-ops only" subset. `CodeEditorView._shift_logical_operator`: in an `<operand> `
-slot, `7`→`&& ` and `\`→`|| ` (the keys whose Shift form is `&`/`|`). Fires only when the
-bare key would be invalid GDScript there (preceding char is an operand `\w`/`)`/`]`/quote +
-a space), so it can't eat a number — `x = 7` and `a + 7` keep the digit, `a7` stays an
-identifier. Gated by `editor/input_shifting` (default off). Confirmed `&&`/`||`/`!` DO
-compile in Godot 4.6 (ran a scene using them).
-- **`=`→`+`, `8`→`*` DROPPED** (per the chosen subset): they collide with assignment / the
-  digit 8 and can't be safely disambiguated at type-time.
-- **`1`→`!` NOT built** even though it was in the chosen subset: a bare `1` is a valid
-  number at *every* position where unary `!` also fits (expression starts), so there is no
-  context that distinguishes them — shifting it would corrupt `x = 1`. Documented; would
-  need a different trigger key if the user still wants a `!` shortcut.
-
-### Phase 3 status: typing-assistance batch COMPLETE
-All feasible TODO typing helpers shipped (safe batch + v2/v2i + `[`→`{` + auto-spaces +
-quick-symbols + input-shifting `&&`/`||`). Remaining typing-ish ideas are intentionally out:
-`=`→`+`/`8`→`*`/`1`→`!` (unsafe, above).
-
-## Phase 4 — navigation & search (in progress)
-
-**DONE (2026-06-15) — find & replace in active tab (Ctrl+F).** SRP split:
-- `features/text_search.gd` (PURE, stateless): `find_all(text, query, match_case, whole_word)
-  -> Array[Vector2i]` (line,col; non-overlapping) + `replace_all(...)`. Unit-tested
-  (case-insensitive / whole-word / match-case / overlap / replace).
-- `ui/find_bar.gd` (PanelContainer): find + replace rows, `Aa`/`W` toggles, match count,
-  prev/next/close; emits intents + exposes query/replacement/flags. Enter=next,
-  Shift+Enter=prev, Esc=close.
-- `features/find_controller.gd` (Node): holds the match cursor; on search/next/prev selects +
-  `center_viewport_to_caret`; replace one/all via `CodeEditorView.set_document_text`.
-- Wired: `ShortcutActions.FIND` (Ctrl+F, rebindable) → `EditorShell._find.open()`; find bar is
-  **docked** in `right_vbox` between the tab strip and editor host (hidden until opened).
-  GOTCHA: an overlay child of `_editor_host` is drawn UNDER later-added view children, and
-  `PRESET_TOP_WIDE` gives a container 0 height at `_ready` — docking in the VBox avoids both.
-- Verified: logic (integration test: open/next/wrap/replace-all/whole-word) + a windowed
-  Ctrl+F snapshot showing the rendered bar with live match count.
-
-**DONE (2026-06-15) — F12 go-to-definition.** `CompletionEngine.locate_definition(text,
-current_path, line, column) -> {path, line}` (or `{}`): extracts the identifier under the
-caret (`_identifier_at`); for `receiver.member` resolves the receiver type via the existing
-chain machinery then finds the member's decl in that type's source (`_locate_member` walks
-the extends chain; `self.` searches the current doc first); for a bare identifier tries
-project `class_name` → current-doc decl → inherited self-member. `_decl_line` regex-matches
-var/const/func/signal/enum/class[_name] decls. Wired: `ShortcutActions.GO_TO_DEFINITION`
-(F12) → `EditorShell._go_to_definition` opens the target file (permanent tab) + moves the
-caret. Engine/native members return `{}` (no source to open). The capture button now allows
-bare F1–F12 bindings (safe, don't shadow typing). Verified: 6 resolution unit cases + an e2e
-(F12 on a usage jumps the caret to the decl line via the real shell).
-
-**DONE (2026-06-15) — Ctrl+Shift+F project-wide search.** SRP split:
-- `features/search_match.gd` (data: path/line/column/preview).
-- `features/project_search.gd` (PURE): walks the project's `.gd` files (recursing, skipping
-  `.`-dirs), reading **live buffer** text via the provider when a file is open else from disk,
-  collecting matches via the shared `TextSearch`. Capped at `MAX_RESULTS` (1000).
-- `ui/search_panel.gd` (PanelContainer, **docked bottom**, hidden until opened): query +
-  `Aa`/`W` toggles + summary + a results `Tree` grouped one row per file (`N: preview`
-  children carry the `SearchMatch` as metadata). Enter/toggle = search; double-click/Enter a
-  row = activate; Esc = close.
-- `features/search_controller.gd` (Node): runs the scan, fills the panel, re-emits an
-  activated result as `open_requested(path, line)`.
-- Wired: `ShortcutActions.FIND_IN_PROJECT` (Ctrl+Shift+F) → `_search.open()`; result →
-  `EditorShell._focus_location` (shared with F12: opens/focuses the file + caret). Root via
-  `ProjectFileTree.root_dir()`. Verified: scanner unit test (`extends`→25/21 files,
-  whole-word narrows `class` 64→7), a windowed panel snapshot, and an activation e2e
-  (clicking a result opens the file at the matched line).
-
-**DONE (2026-06-15) — F2 rename.** Scope chosen by what the symbol IS (no full parser):
-- **Project `class_name`** (global, unique) → whole-word, case-sensitive rename across ALL
-  project `.gd` files. Open files update their buffer + `_persist`; closed files are written
-  to disk + re-indexed (`EditorShell._apply_project_rename`, `_file_text`, `_write_file`).
-- **Anything else** (local/member) → whole-word rename in the **current file only** (avoids
-  clobbering same-named members of unrelated classes — that needs real semantics).
-- Pieces: `CompletionEngine.symbol_at` / `is_project_class` (classify); `features/project_files.gd`
-  (pure `gd_files(root)`); reuses `TextSearch.replace_all(whole_word=true)`; `ui/rename_dialog.gd`
-  (Window: scope label + prefilled field + Cancel/Rename, validates identifier). Wired:
-  `ShortcutActions.RENAME` (F2) → `_rename_symbol` → dialog → `_on_rename_confirmed`. Verified:
-  symbol_at/is_project_class, a project rename over a THROWAWAY temp dir (`Foo`→`Bar` across 2
-  files; **`Foober` left untouched** = whole-word safe), and a themed dialog snapshot.
-
-### Phase 4 status: navigation & search COMPLETE
-Find/replace (Ctrl+F) · go-to-definition (F12) · project search (Ctrl+Shift+F) · rename (F2).
-All commands are rebindable in the settings shortcuts panel.
-
-## Phase 5 — diagnostics
-
-**MECHANISM (probed first, 2026-06-15).** There is **no GDScript API for structured parse
-errors**: `GDScript.reload()` returns OK / ERR_PARSE_ERROR (43) synchronously (so we can know
-*if* a file parses in-process) but exposes no line/message — those only go to stderr. The
-**real compiler diagnostics with line + message** come from the CLI:
-`<godot> --headless --path <proj> --check-only --script res://file.gd`, which prints (stderr):
-```
-SCRIPT ERROR: Parse Error: Expected expression for variable initial value after "=".
-   at: GDScript::reload (res://file.gd:2)
-```
-Confirmed `OS.execute()` can spawn this from inside our (headless) app and capture it
-(`read_stderr=true`), fast (~0.2–1s). So diagnostics = run `--check-only` as a subprocess.
-
-**DONE (2026-06-15) — live error checking (parse errors → inline marks + problems panel).**
-SRP-decomposed:
-- `features/diagnostic.gd` (data: severity ERROR/WARNING, **0-based** line, message, file_path,
-  res_path).
-- `features/diagnostic_parser.gd` (PURE): pairs each `SCRIPT ERROR:` / `WARNING:` message with
-  the following `(res://…:line)` location → `Array[Diagnostic]` (line stored 0-based). Ignores
-  engine-internal `.cpp` frames + the "Failed to load script" summary (no `res://` location).
-- `features/gdscript_checker.gd` (Node): runs `--check-only` on a **background Thread**
-  (`OS.execute` + `read_stderr`), `call_deferred`s the result back, emits
-  `checked(path, diags)`. **Single worker**: a request mid-check is coalesced (only the latest
-  `_pending` re-runs). Filters output to the checked file's own res-path. Guards files outside
-  the project root. Exe from setting `editor/diagnostics_exe` (default `OS.get_executable_path()`
-  — the editor binary in dev).
-- `features/diagnostics_controller.gd` (Node): gates on `editor/diagnostics`, stores latest
-  diagnostics per file (so the panel shows everything visited), emits `file_diagnostics_changed`
-  + `totals_changed`.
-- `ui/code_editor_view.gd` `apply_diagnostics()`: per flagged line, a faint line tint (red
-  error / yellow warning `set_line_background_color`) + a **gutter dot** (leftmost icon gutter,
-  index 0; textures from `theme/diagnostic_icons.gd`) + the message stored for a **hover
-  tooltip** (`_get_tooltip` → `_diag_messages[line]`; `diagnostic_at_line()` exposes it for
-  tests). Tracks + clears prior marks. (CodeEdit has no native squiggle; tint+gutter is the
-  "highlighted in line"; hover shows *why*.)
-- `ui/problems_panel.gd` (PanelContainer, **bottom dock**, auto-shows when problems exist):
-  Tree grouped per file, rows `Ln N: message` colored by severity; double-click → jump.
-  Toggle `ShortcutActions.TOGGLE_PROBLEMS` (Ctrl+Shift+M, rebindable).
-- `ui/status_bar.gd` `set_problem_count(errors, warnings)` — `N ⨯  M △`, blank when clean.
-- **Trigger policy** (shell): check the **active file** on focus-change (skipped while
-  `_restoring` — avoids a boot-time storm of checks across all session files) and after
-  **save** (`_persist`, so the check sees on-disk content). Settings toggle live-applies
-  (off → `_clear_all_diagnostics`). Wired in `_setup_diagnostics`; results → inline marks +
-  panel + status.
-- **Verified:** parser unit cases against the **real** compiler output; an e2e through the shell
-  — opening a file with `var x: int =` spawns the real subprocess, lands a diagnostic on line
-  index 1, tints the line, auto-opens the panel; a clean file yields none. Final parse-check clean.
-
-**GOTCHA (cost a long debug):** a throwaway e2e *scene* whose script fails to compile leaves the
-scene root scriptless → `_ready` never runs and **nothing calls `quit()`**, so the run looks
-"hung" forever. Two causes hit here: (1) `editor_shell.gd` has **no `class_name`**, so `shell`
-typed as `Control` makes every `shell._x` access a `Variant` — `var d := shell._x.foo()` is a
-parse error (`:=` on Variant); use an explicit `var d: T = …`. (2) GDScript **lambdas capture
-locals by value** — `someSignal.connect(func(): got = true)` never updates an outer local; use a
-**member** var (captured via `self`) for signal flags. When a headless run "hangs", suspect a
-script that didn't load before suspecting deadlock — check stderr for `Parse Error`.
-
-**DONE (2026-06-15) — diagnostics UX:** gutter dots + hover-message tooltips (above).
-
-**DONE (2026-06-15) — in-process lint warnings (the "yellow" we feed ourselves).** Since the
-compiler won't emit warnings headless, the IDE enforces **its own documented rules** as WARNING
-diagnostics. `features/gd_linter.gd` (PURE): per line (comments removed, string interiors masked
-to spaces so rules can't fire inside a string/comment — kept quotes still let the string-key rule
-see `[""]`), three high-precision rules straight from this file's rules:
-- `: Variant` / `-> Variant` → "declare a concrete type" (typed collections `Array[Variant]` are
-  NOT flagged — only direct Variant decls).
-- `var|const NAME := … .get(` → "`:=` on `.get()` infers Variant" (the CLAUDE.md example;
-  `.get_node(`/`.get_child(` and the explicitly-typed `var x: T = d.get(...)` are not flagged).
-- `ident["literal"]` subscript → "use a StringName key" (`ident[&"x"]` and `ident[var]` and array
-  literals are not flagged).
-`DiagnosticsController` now merges **two sources per file** — `_compiler` (red, on save/focus) and
-`_lint` (yellow, **debounced 0.4s as you type** via `request_lint`) — emitting/▸counting the union;
-`clear_compiler()` / `clear_lints()` are independent (own settings toggles `editor/diagnostics`,
-`editor/lint_warnings`). The view applies warnings first so an **error wins** the tint/gutter on a
-shared line. Shell: lint on edit (`_on_view_edited`) + focus; both toggles live-apply. Verified: 17
-rule-precision unit cases (each rule fires on the bad form, silent on good/adjacent/string/comment
-forms) + an integration test (lint+compiler merge per file; clear_lints leaves errors; clear_compiler
-empties). **Extend by adding a rule + regex to `GdLinter`** — it's the single home for project-rule lints.
-
-**Probed & ruled out (2026-06-15):**
-- **Compiler warnings ("yellow")** are **not reachable headless**: `--check-only` emits no
-  `WARNING:` lines even with `debug/gdscript/warnings/*` enabled in project.godot (warnings are
-  an editor/LSP-tools path). So yellow diagnostics would need our own in-process lints, not the
-  compiler. The warning render path (parser + yellow tint/dot) exists and works, just unfed.
-- **Project-wide scan via `--editor --quit`** is **unreliable**: it does NOT report parse errors
-  for loose `.gd` files not attached to a scene (exits 0, clean stderr). Reliable project-wide
-  would need one `--check-only` per file (N subprocesses) — deferred as an on-demand batch.
-
-**DONE (2026-06-16) — quick-fix (the "yellow auto-fix").** `Ctrl+.` (`ShortcutActions.QUICK_FIX`,
-rebindable) applies a safe auto-fix to the caret line if one exists. `features/quick_fix.gd`
-(PURE): the string-key fix `d["k"]` → `d[&"k"]` — matches are found on the **masked** line
-(`GdCodeMask.code_only`, shared with `GdLinter`) so a `["x"]` inside a string/comment is never
-touched, then `&` is inserted at the same offset in the real line (right-to-left for multiple
-keys). `CodeEditorView.apply_quick_fix` rewrites the line + emits `text_edited` so the warning
-re-lints away. Verified: 9 unit cases (multi-key, already-StringName, array-literal, string/comment
-interiors untouched) + a view integration (rewrite + edit reported + no residual fix). Add fixes by
-extending `QuickFix` (kept parallel to the `GdLinter` rules).
-
-**DONE (2026-06-16) — "No Hardcoded Strings" lint + fix extended to engine name APIs, with SIGNALS
-handled specially.** Two distinct method groups (each a shared const in `GdLinter`, reused by the
-fixers so lint+fix can't drift):
-- **`SIGNAL_METHODS`** (`connect`/`disconnect`/`is_connected`/`emit_signal`): signals must be
-  referenced **directly** — `pressed.connect(on_pressed)` / `pressed.emit()` — **never by name, not
-  even as a StringName**. So the lint flags BOTH `connect("x", …)` AND `connect(&"x", …)` (regex
-  `\(\s*&?["']`), message "reference the signal directly". `Ctrl+.` rewrites to the direct form via
-  `features/signal_call_fix.gd` (PURE): finds the call (lookbehind so a complex receiver like
-  `get_node("x").connect(` is rejected), balances parens/strings to extract the signal name + the
-  rest of the args, and emits `[recv.]signal.method(rest)` (`emit_signal`→`.emit`). Conservative:
-  bails (returns "" — lint still flags) on a complex receiver or a dynamic/non-identifier name.
-- **`NAME_METHODS`** (groups `add_to_group`/…, input `is_action_*`/`get_action_*`, theme
-  `add_theme_*_override`/`get_theme_*`, meta `set_meta`/…): these genuinely take a StringName name,
-  so `&"…"` IS the fix — lint flags only the plain string form, `Ctrl+.` inserts `&`.
-`QuickFix.fix_line` tries the signal rewrite first, else inserts `&` for keys + name-args. `\b`
-avoids matching inside a longer ident (`reconnect("x")` not flagged). Verified: lint split (signals
-get the direct message not StringName; name methods get StringName; already-direct/already-`&` clean)
-+ fixes (`connect("p",cb)`→`p.connect(cb)`, `emit_signal("hit",a,b)`→`hit.emit(a,b)`, receiver +
-CONNECT flags preserved, Callable arg preserved; complex-receiver/dynamic-name bail; name + key fixes
-still work). GOTCHA: a helper returning untyped `Array` makes `arr[i]` a Variant → `:=` on an
-expression using it fails to infer; return a typed `PackedStringArray`.
-
-### DONE (2026-06-16) — diagnostics/traits backlog batch (4 features)
-The Phase-5 "Still future" follow-ups, all SRP-decoupled (pure helpers + existing render pipeline:
-`DiagnosticsController` → `_on_file_diagnostics` → view tint/gutter/hover + `ProblemsPanel`).
-
-**More lint rules + fixes** (`GdLinter`, `QuickFix`):
-- **Untyped declaration** rule — `var|const NAME = expr` with no `: Type` and not `:=` (regex
-  `\b(?:var|const)\s+\w+\s*=(?!=)`; a `:` breaks `\w+\s*=`, `(?!=)` excludes `==`). Self-heals when
-  auto-type-by-value is on; safety net when it's off/can't infer.
-- **Value-returning func without `-> Type`** — multi-line `_lint_return_types`: a `func …():` header
-  with no `->` (the `\)\s*:` only matches when the return type is absent) whose body has a
-  `return <expr>`. Skips nested **lambda** bodies (`_skip_block`) so their returns don't count
-  against the host. Higher false-positive surface; tightly regexed + unit-tested.
-- **Pure `=`→`:=` fix** — `QuickFix.to_inferred_assign` (insert one `:` before `=`, offset taken from
-  the masked line so a string/comment `=` can't trigger). `fix_line` split into granular
-  `signal_fix`/`stringname_fix` so the menu can label them separately.
-
-**Quick-fix MENU** (`Ctrl+.`): `_apply_quick_fix` now collects every applicable option — signal→direct,
-string→StringName, untyped→`:=` (pure), untyped→explicit-type (engine `rewrite_untyped_declaration`),
-and match-case fill — into `Array[QuickFixOption]` (`features/quick_fix_option.gd`: label + apply
-Callable). 0 → no-op, 1 → applies directly (old feel), ≥2 → `ui/quick_fix_menu.gd` (PopupMenu) at the
-caret. So an untyped decl offers both `:=` and an explicit type.
-
-**Project-wide batch scan** (`Ctrl+Shift+B`, `ShortcutActions.SCAN_PROJECT`, rebindable):
-`features/project_diagnostics_runner.gd` (Node) — instant in-process **lint pass** over every project
-`.gd` (live buffer/disk, `DiagnosticsController.lint_now` = synchronous store, bypasses the
-single-slot debounce) then a queued **compile pass** (one `--check-only` per file through the shared
-single-file `GdScriptChecker`, advancing on each `checked`; emits `progress`/`finished`, `start()`
-re-issue cancels). Skips the compile pass (lint-only) when `editor/diagnostics` is off so the queue
-can't stall. `StatusBar.set_scan_progress` shows "Scanning N/M…"; the Problems panel fills as results
-arrive and opens on finish (even when clean). Compile pass reads **disk** (unsaved buffers not
-reflected); lint pass uses live buffers.
-
-**Traits collision check** (`features/trait_collision.gd`, pure): a mirror member whose name also
-appears in the host's own (non-trait) members or an earlier mirror → WARNING on that line ("Member
-'X' from trait 'Y' collides…"). Third merged source `_trait` in `DiagnosticsController`, run in the
-same debounced pass as the linter, gated by `editor/traits_enabled` (reused; `clear_traits()` on
-toggle-off). New `DocumentScanner.member_at_line` maps a decl line → member name. The compiler still
-flags the same as red on save; this is the as-you-type, trait-aware yellow. Limit: a trait *defined*
-in the same file isn't counted as a host-own member (def blocks skipped).
-
-**Verified:** unit (`GdLinter` untyped/return-type incl. lambda-skip + `QuickFix` granular/`:=` +
-`TraitCollision` host/mirror/mirror-vs-mirror) + e2e through the real shell (Ctrl+. yields 2 options
-on an untyped decl and applying `:=` rewrites the line; Ctrl+Shift+B scan over temp files surfaces
-both a lint warning and a compiler error; trait collision lands a warning through the debounced pass).
-GOTCHA confirmed: the debounce holds **one** pending file — fine in real use (only the active file
-fires request_lint), but a test that keeps the shell alive while poking the controller can have a
-restored file overwrite the slot; verify trait/lint pipelines on a standalone `DiagnosticsController`.
-
-**Still future:** the Traits **conformance** check (Option B — a trait calling required host members),
-collision handling for a same-file trait definition, a quick-fix for the new untyped/return-type
-warnings beyond the menu's two untyped options, and orphan/rename handling of dangling mirrors.
-
-## DONE (2026-06-16) — Overlay documentation panel (Alt+Home / Esc)
-A help panel listing every IDE feature with a short example, dockable so it can sit alongside open
-tabs. SRP split (pure data → presentation → shell placement):
-- `ui/doc_entry.gd` (`DocEntry`, pure data: section/title/description/example) +
-  `ui/docs_catalog.gd` (`DocsCatalog.entries()` — the content, grouped by section; **add a feature
-  here and it shows up, no UI change**). Sections: autocomplete, match-on-enum, quick fixes,
-  diagnostics, navigation, traits, typing helpers, editor.
-- `ui/docs_overlay.gd` (`DocsOverlay`, PanelContainer): header (title + dock buttons
-  **Overlay / Dock → / Dock ↓** + ✕) over a `ScrollContainer` of catalog entries (section headers,
-  gold titles, wrapped descriptions, green code-box examples). Presentation only — emits
-  `dock_requested(Dock)` / `close_requested`; `enum Dock { OVERLAY, RIGHT, DOWN }`.
-- **Shell placement** without restructuring the scene: `_editor_host` is now wrapped in a `_dock_host`
-  Control that also holds `_docs_overlay` (added after the host → drawn on top in overlay mode).
-  `_apply_docs_layout()` sets the two children's anchors per mode via `_set_anchors` (anchors **and**
-  zero offsets — the blank-control gotcha): hidden → editor full; OVERLAY → docs covers the editor;
-  RIGHT/DOWN → editor shrinks to `_DOCS_DOCK_RATIO` (0.5) and docs takes the freed side. Views still
-  add to `_editor_host`. Tabs + file tree stay visible (so the dock-alongside modes are coherent);
-  "over the tabs" = over the editor working area, not the tab strip.
-- **Input:** `ShortcutActions.TOGGLE_DOCS` (Alt+Home, rebindable) → `_toggle_docs`; **Esc** is a fixed
-  (non-rebindable) hide handled early in `_shortcut_input` when the panel is visible.
-- Verified e2e (real Alt+Home/Esc via `push_input`): starts hidden, Alt+Home shows + lays out
-  (1048×714, non-zero), Dock →/↓ split 50/50, Overlay restores full rect, Esc hides + restores the
-  editor; snapshot confirmed the rendered panel. Parse-check clean; throwaways removed.
-
-## DONE (2026-06-16) — UI/UX & editor-customization batch (9 TODO features; multi-panel deferred)
-A 3-phase batch of TODO.md UX items. Multi-panel split view stays deferred (its own plan); the
-filesystem autoresize-on-scrollbar-midclick is deferred (lower priority).
-
-**Phase A — cleanups.** Removed the status-bar "Autocomplete" label (`StatusBar`). Tabs: no X button
-(`tab_close_display_policy = CLOSE_BUTTON_SHOW_NEVER`, middle-click still closes); `.gd` hidden via new
-`EditorDocument.display_name()` (basename) in tab titles + `ProjectFileTree` leaf text (metadata keeps
-the real path). Problems panel **auto-hides** when it was auto-opened and all diagnostics clear
-(`EditorShell._problems_auto`; a manual Ctrl+Shift+M / scan open opts out).
-
-**Phase B — tabs & filesystem.**
-- **Tab RMB menu** (`ui/tab_context_menu.gd`): Pin/Unpin + Close / Close Others / Close to the Right /
-  Close All. Pin = `TabStrip._pinned` (📌 marker, excluded from bulk-close). `TabStrip` exposes
-  `is_pinned`/`set_pinned`/`ordered_paths`/`paths_to_right`; the shell drives closes via `DocumentStore`.
-- **Ribbon** moved into a left VBox above the file tree, icon-only glyph buttons (📁 Open Folder / 💾 Save
-  / ⚙ Settings); **Open File button dropped** (Ctrl+O still works). Frees the strip over the tabs.
-- **File tree rainbow**: `ProjectFileTree._DEPTH_COLORS` per-depth `set_custom_color` (+ `v_separation`).
-- **Explorer tools** (`ProjectFileTree`): drag-drop move (`_get_drag_data`/`_can_drop_data`/`_drop_data`
-  → `file_move_requested`) and an RMB file menu (`ui/file_context_menu.gd`) Open/Rename/Delete/New File.
-  Rename/New use `ui/file_name_dialog.gd`. The shell does disk ops (`DirAccess.rename_absolute`/
-  `remove_absolute`, `FileAccess`) + keeps an open tab in sync (persist if dirty → close → reopen at the
-  new path) + `_reindex_project()` (engine `set_project` + trait `build` + tree refresh). **RMB on a file
-  is now the context menu** (was FOCUS_OR_OPEN; open stays on left=preview / double / middle=new tab).
-
-**Phase C — editor intelligence & colours.**
-- **New-line sugar** (`features/new_line_sugar.gd`, pure + `CodeEditorView._expand_new_line_sugar` first
-  in `_apply_typing_fixes`): on a line whose only content is the prefix (indent allowed, caret at end), a
-  curated table expands `v→var `, `co→const `, `cl→class `, `f→func ():` (caret before `(`), … Gated by
-  `editor/newline_sugar` (default on). Trade-off: single-letter triggers win over identifiers starting the
-  same on a fresh line — intended per the chosen "auto-expand on unique match".
-- **Syntax-colour customization** (the "full picker + persistence"): `core/syntax_color_store.gd` (static,
-  Settings section `syntax_colors`, hex values; ids `type:NAME`/`name:NAME` + `cat:numeric`/`cat:user_class`/
-  `cat:trait`) → `theme/syntax_colors.gd` resolver (per-name → category → `ThemeProvider` default). The
-  highlighter factory now asks `SyntaxColors` for type/class/enum/trait colours (added a `trait_names`
-  param; the shell bundles them in `_make_highlighter`). `ui/editor_context_menu.gd` (RMB, built from
-  `CompletionEngine.classify_token` → builtin/numeric/user-class/enum/trait) offers nav + "Set colour: …"
-  (specific + category + reset) → `ui/color_picker_dialog.gd` → store + `_rebuild_highlighters()`.
-- **Enum ⇄ strenum convert** (`features/enum_strenum_convert.gd`, pure): `to_strenum`/`to_enum`; menu
-  offers it on an `enum` token / a `strenum` line. Limit: a `strenum` ultimately expands to a standalone
-  `class_name` holder, so converting an enum nested in a class yields sugar that only fully makes sense at
-  file scope (documented in the helper).
-- **Verified**: unit (`NewLineSugar` table+caret, `EnumStrenumConvert` round-trip, `classify_token`
-  categories) + e2e through the real shell (file create/rename/move/delete with tab-follow + pin survives
-  Close All; a colour override recolours `int` then resets; typing `f` on an empty line → `func ():`;
-  enum→strenum rewrite). Snapshots confirmed the ribbon + rainbow tree + 📌 pin. Parse-checks clean;
-  throwaways removed.
-- **GOTCHA**: `RMB` is handled in `CodeEditorView._gui_input` (mouse branch added before the key branch);
-  `context_menu_enabled = false` disables CodeEdit's built-in cut/copy/paste menu in favour of ours.
-  Pass `Array[String]` (not `PackedStringArray`) when a helper appends to a labels list by reference —
-  packed arrays are copy-on-write and the appends may not propagate to the caller.
-
-### DONE (2026-06-17) — deferred extras: file-panel autosize + bulk colour categories
-- **Autosize the file panel** (`ProjectFileTree`): mid-click the vertical scrollbar → `autosize_requested(width)`;
-  `_content_width()` measures the widest *visible* row (collapsed groups excluded, indentation included).
-  The shell sets `_main_split.split_offset` (clamped 140–600). The Tree's VScrollBar has no public getter,
-  so it's found among internal children (`get_children(true)` → first `VScrollBar`).
-- **Bulk colour categories**: `SyntaxColorStore` gained `CAT_KEYWORD/MEMBER/NUMBER/FUNCTION` (+ existing
-  `CAT_NUMERIC/USER_CLASS/TRAIT/STRENUM`) and `clear_all()` (via new `Settings.erase_section`). `SyntaxColors`
-  gained `keyword/member/number/function/strenum_color()`; the highlighter factory now resolves its global
-  colours (number/function/member/keyword, enum-value, const) and a new **`strenum_names`** param through
-  them. Strenum holders are detected by the expander's signature — `DocumentScanner.is_string_enum_holder`
-  (`const all: Array[StringName] = …`) → `ProjectClassIndex._strenum` → `CompletionEngine.strenum_class_names`
-  → shell `_make_highlighter` (added *after* project classes so the strenum colour wins). The editor RMB menu
-  now has an **"Editor colours" submenu** (`EditorContextMenu._build_bulk_submenu`) with all bulk categories +
-  "Reset all custom colours" → shell `_on_bulk_color` (empty id = `clear_all`).
-- Verified e2e: autosize width measured + split offset follows; a strenum holder is detected and recoloured
-  via the bulk category; "all keywords" recolours `func`; reset-all restores every default. Parse-check clean.
-
-## DONE (2026-06-17) — Multi-panel split editor groups (VSCode-style)
-Reworked the single-editor model into **arbitrary N nestable split groups**; **one document lives in
-exactly one group** (move semantics — no duplicate-open, no two-view sync). Built in 4 de-risking phases.
-- **`ui/editor_group.gd`** (`EditorGroup`, VBox leaf): owns its own `DocumentStore` + `TabStrip` +
-  editor-host + `views`/`active_view`/`preview_path`. Also the **drop target** for a dragged tab
-  (`_can_drop_data`/`_drop_data` → `tab_dropped(group, path, Edge)`; `_edge_at` = outer-quarter bands).
-- **`features/editor_group_tree.gd`** (`EditorGroupTree`): a binary tree of nested H/V `SplitContainer`s
-  with `EditorGroup` leaves inside one `holder()` Control. `split(group, use_hsplit, after)` /
-  `remove(group)` (collapse → promote sibling) / `group_of(path)` / `group_count`. Emits `group_created`.
-- **Shell = coordinator.** The big win: `_active_group.active_view` IS the focused view, so the ~118
-  feature references (find/diagnostics/quick-fix/completion/rename/colour) were **mechanically rerouted**
-  (MP1, behaviour-neutral) and didn't each need rethinking. Lifecycle handlers are per-group
-  (`_register_group` binds each group's store/tab signals); focus routes `_active_group` via
-  `view.focus_entered` + tab activation. Cross-group helpers `_doc_anywhere`/`_view_anywhere`/`_focus_path`/
-  `_all_views`/`_tree.group_of` replace the old single-`_views` lookups (open-anywhere → focus there;
-  autosave/highlighter-rebuild/tab-size/session iterate all groups).
-- **Triggers:** middle-click a tree file → `ProjectFileTree.Mode.SPLIT` → `_open_in_other_group` (splits
-  side-by-side on first use). Drag a tab (`TabStrip._get_drag_data` → `{tab_path}`; native rearrange
-  disabled) onto a group → `_on_tab_dropped`: edge → `_tree.split` + `_move_doc`; centre → `_move_doc`.
-  `_move_doc` adopts the **same `EditorDocument` object** (`DocumentStore.adopt`) so text + dirty + caret
-  survive the move.
-- **Session (MP4):** `SessionStore` now persists a **layout tree** (LK_* keys: leaf {files,active} / split
-  {h,offset,children[2]}) via `_capture_layout`/`_restore_layout`; back-compat — a legacy flat session (or
-  none) restores into the single root group.
-- **GOTCHA:** the docs overlay / dock-host must anchor `_tree.holder()` (the dock-host child), **not** the
-  active group — anchoring the group left the holder unsized → 0-height blank editors after a collapse.
-  `_apply_docs_layout` anchors the holder.
-- **Verified per phase** (headless + e2e): MP1 parity (open/close/pin/save/diag/find/docs) matched the old
-  single-group behaviour; MP2 split/move(caret-preserving)/collapse/`group_of` + side-by-side render;
-  MP3 edge-drop split + centre-move + mid-click-other-panel (both groups render, snapshot of two panes);
-  MP4 a saved split restored by a fresh shell into two groups. Parse-checks clean; throwaways removed.
-- **Known limits / next:** within-strip tab **reorder** by drag was dropped (custom drag replaced native
-  rearrange); a visible drop-zone highlight during a drag isn't drawn yet (the edge logic is positional).
-
-### DONE (2026-06-17) — drag-and-drop a tab into another/new panel (the real bug behind "capped at 2")
-**The feature was wired but never fired in the running app.** Godot's drop search climbs the Control
-parent chain from the topmost hit control but **stops at the first control whose `mouse_filter == STOP`**
-(confirmed by source + a probe: `CodeEdit`, `TabBar`, and a plain `Control` all default to `STOP`; only
-`Container`-derived nodes like `VBoxContainer` default to `PASS`). The `EditorGroup` (a VBoxContainer)
-had the only `_can_drop_data`/`_drop_data`, but the `CodeEdit` filling its editor area (and the `TabBar`)
-sat on top with `STOP`, so the search was swallowed there and **never reached the group** — dropping a tab
-did nothing, and the only way to make a 2nd panel was middle-click, which felt like a 2-panel cap.
-- **Fix (SRP, signals not direct calls):** `CodeEditorView` and `TabStrip` now implement their **own**
-  `_can_drop_data`/`_drop_data` (they ARE the STOP control the search hits) and forward the drop up as a
-  global position via signals — `CodeEditorView.drop_received` → shell `_on_view_drop_received` →
-  `EditorGroup.accept_drop(global_pos, path)` (maps global→group-local, resolves the edge-quarter, emits
-  `tab_dropped`); `TabStrip.drop_forwarded` → `EditorGroup._on_tab_strip_drop` (always `Edge.CENTER` —
-  dropping on a tab row = move in, never split). `editor_host.mouse_filter = IGNORE` so a drop over an
-  empty host (no active view) bubbles to the group's own overrides. Edge→split in the shell:
-  LEFT/RIGHT → HSplit (side-by-side), TOP/BOTTOM → VSplit (stacked), RIGHT/BOTTOM = new group after.
-- **Verified** through Godot's REAL input pipeline (`Viewport.push_input`): a genuine press→motion→release
-  drag now reaches `_get_drag_data` → `_can_drop_data` → `_drop_data` → `accept_drop` → split (the exact
-  path that used to be swallowed), plus a direct-`accept_drop` test for the edge→orientation math
-  (RIGHT→HSplit, BOTTOM→VSplit, CENTER→move) and middle-click→other-panel. N>2 confirmed (2→3→4 groups).
-- **GOTCHA (drag/drop e2e):** (1) `InputEventMouseMotion.relative` MUST be set on each simulated motion —
-  drag detection accumulates `relative` against a threshold; absolute position alone never starts a drag,
-  so `_get_drag_data` never fires. (2) Headless defaults to a **64×64 viewport** → set
-  `get_window().size` to a real size or drop targets land off-screen. (3) The drop **position** is
-  unreliable headless: the DummyDisplayServer pins the live mouse to `(0,0)`, so a simulated drop always
-  lands at the origin regardless of the release event — verify *which* edge/target via a direct
-  `accept_drop(global_pos, …)` call (deterministic, real production path), not via the simulated drop's
-  landing point. (4) Moving a doc out can empty its source group → auto-collapse → the group is freed;
-  don't hold a reference to a group across a move that might empty it.
-
-## DONE (2026-06-18) — fix: small modal dialogs not closing on Escape
-**Bug:** `RenameDialog`, `FileNameDialog`, `SettingsPanel`, `ColorPickerDialog` (all `extends Window`)
-did not close on Escape. **Root cause (confirmed via headless probe):** unlike `AcceptDialog`
-(`FileDialog`/`ConfirmationDialog`, used for Open File/Folder/Delete) and `PopupMenu` (the RMB/quick-fix
-menus), which both close on Escape natively, a plain `Window` has **no built-in Escape handling** —
-`close_requested` only fires on the OS close button, not Esc.
-**Fix:** new `ui/popup_window.gd` (`PopupWindow extends Window`) overrides `_input` to hide itself on
-Escape (only effective while `visible`, so it's a no-op for any other focused window); the four dialogs
-now `extends PopupWindow` instead of `extends Window`. Verified headless: each dialog opened alone closes
-on a real `push_input(KEY_ESCAPE)`. (A contrived test stacking two of these dialogs at once showed the
-backgrounded one doesn't regain focus to receive its own Escape — not a real scenario here, since none of
-these dialogs are opened from within another, but worth knowing if a future dialog nests one inside another.)
+**Open follow-ups** (in `DEVLOG.md`): trait conformance check (Option B),
+orphan/rename handling of dangling trait mirrors, a multi-panel drop-zone highlight,
+and in-strip tab reorder by drag.
