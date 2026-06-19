@@ -562,6 +562,13 @@ func _on_tab_close_requested(path: String, group: EditorGroup) -> void:
 	group.store.close(path)
 
 func _on_tab_context(path: String, screen_pos: Vector2, group: EditorGroup) -> void:
+	# Right-clicking a tab in another (unfocused) group focuses that group + its clicked tab first,
+	# so the menu always acts on — and leaves the user in — the panel they clicked. set_active is a
+	# no-op when the tab is already this group's active doc, so grab focus explicitly to cover the
+	# unfocused-group-whose-active-tab-is-clicked case.
+	group.store.set_active(path)
+	if group.views.has(path):
+		group.views[path].grab_focus()
 	_context_group = group
 	_tab_menu.show_for(path, group.tab_strip.is_pinned(path), Vector2i(screen_pos))
 
@@ -752,7 +759,32 @@ func _on_editor_context(line: int, column: int, screen_pos: Vector2, view: CodeE
 	if view.get_line(line).strip_edges().begins_with("strenum "):
 		labels.append("Convert to enum")
 		actions.append(_convert_strenum.bind(line))
+	_append_string_type_actions(labels, actions, view.get_line(line), line)
 	_editor_menu.show_actions(labels, actions, Vector2i(screen_pos))
+
+## On a var/const declaration line, offers the StringName⇄String escape hatch. The IDE makes every
+## string literal a StringName by default, so "Convert to String" is the only way to get a plain
+## String (it pins an explicit `: String` so widening can't re-promote it); the reverse is offered on
+## an explicit-String line for symmetry.
+func _append_string_type_actions(labels: Array[String], actions: Array[Callable], line_text: String, line: int) -> void:
+	var string_decl := StringTypeConvert.to_string_decl(line_text)
+	if not string_decl.is_empty():
+		labels.append("-")
+		actions.append(Callable())
+		labels.append("Convert to String")
+		actions.append(_convert_string_type.bind(line, string_decl))
+		return
+	var to_sname := StringTypeConvert.to_stringname_decl(line_text)
+	if not to_sname.is_empty():
+		labels.append("-")
+		actions.append(Callable())
+		labels.append("Convert to StringName")
+		actions.append(_convert_string_type.bind(line, to_sname))
+
+func _convert_string_type(line: int, new_text: String) -> void:
+	if _active_group.active_view == null:
+		return
+	_active_group.active_view.apply_quick_fix(line, new_text)
 
 ## Appends the "Set colour …" (+ category + reset) entries for the classified token.
 func _append_color_actions(labels: Array[String], actions: Array[Callable], name: String, category: int) -> void:

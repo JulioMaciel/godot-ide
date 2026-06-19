@@ -45,6 +45,11 @@ static func create(doc_text: String = "", project_classes: PackedStringArray = P
 		highlighter.add_keyword_color(strenum_name, SyntaxColors.strenum_color(strenum_name))
 	_color_document_symbols(highlighter, doc_text)
 	# Color regions take precedence over keywords (strings/comments win).
+	# StringName literals (&"...") have their own start key so the `&` is included in the
+	# string-colored span — it only matches when immediately followed by a quote, so a bare
+	# `&` (bitwise-and) still falls through to symbol_color.
+	highlighter.add_color_region("&\"", "\"", ThemeProvider.STRING)
+	highlighter.add_color_region("&'", "'", ThemeProvider.STRING)
 	highlighter.add_color_region("\"", "\"", ThemeProvider.STRING)
 	highlighter.add_color_region("'", "'", ThemeProvider.STRING)
 	highlighter.add_color_region("#", "", ThemeProvider.COMMENT, true)

@@ -90,7 +90,13 @@ func _configure(highlighter: CodeHighlighter, tab_size: int) -> void:
 
 	var background := StyleBoxFlat.new()
 	background.bg_color = ThemeProvider.PANEL
+	# Subtle always-visible panel border (the persistent indicator delineating each editor panel).
+	background.border_color = ThemeProvider.OVERLAY
+	background.set_border_width_all(1)
 	add_theme_stylebox_override(&"normal", background)
+	# Drop the bright white focus outline drawn when this panel is focused — seamless, VSCode-style.
+	# The always-visible `normal` border above stays as the panel indicator.
+	add_theme_stylebox_override(&"focus", StyleBoxEmpty.new())
 	add_theme_color_override(&"font_color", ThemeProvider.FG)
 	add_theme_color_override(&"caret_color", ThemeProvider.FG)
 	add_theme_color_override(&"selection_color", ThemeProvider.SELECTION)
@@ -124,6 +130,17 @@ func _gui_input(event: InputEvent) -> void:
 		DebugLog.line("[trait] read-only mirror — edit the trait source")
 		accept_event()
 		return
+	if key.unicode == 39 and not (key.ctrl_pressed or key.alt_pressed or key.meta_pressed):
+		# Bare apostrophe key always means a double-quote in this project (GDScript strings
+		# are written with " throughout) — saves pressing Shift for the common case. Mutating
+		# the event and letting it fall through to CodeEdit's native handler means auto-brace
+		# pairing still applies, just paired on " instead of '.
+		key.unicode = 34
+	if key.unicode == 34 and not (key.ctrl_pressed or key.alt_pressed or key.meta_pressed):
+		# Closing a string (whether by skip-over of an auto-paired closer, or a genuine
+		# insertion) — widen it to a StringName literal first if the slot calls for one, so
+		# the native close/skip-over that follows operates on the already-widened line.
+		_maybe_widen_stringname_close()
 	if key.ctrl_pressed and key.keycode == KEY_SPACE:
 		DebugLog.line("[ctrl-space] force completion")
 		_force_completion()
@@ -154,6 +171,51 @@ func _force_completion() -> void:
 		code_completion_prefixes = saved
 	else:
 		request_code_completion(true)
+
+## Right before a `"` closes the string the caret is currently inside (skip-over of an
+## auto-paired closer, or a genuine insertion when there's none), widens it to a StringName
+## literal by inserting `&` before the opening quote — when that slot is explicitly
+## StringName-typed (see StringNameLiteralContext). Runs pre-emptively from `_gui_input` so
+## the native close/skip-over that follows (which doesn't always raise `text_changed` —
+## skip-over is a pure caret move) sees an already-widened line either way.
+func _maybe_widen_stringname_close() -> void:
+	var line := get_caret_line()
+	var column := get_caret_column()
+	var line_text := get_line(line)
+	var start := _open_double_quote_start(line_text, column)
+	if start < 0:
+		return
+	if start > 0 and line_text.substr(start - 1, 1) == "&":
+		return  # already a StringName literal
+	if not StringNameLiteralContext.is_stringname_position(text, line, start):
+		return
+	_suppress_text_signal = true
+	set_line(line, line_text.substr(0, start) + "&" + line_text.substr(start))
+	set_caret_line(line)
+	set_caret_column(column + 1)
+	_suppress_text_signal = false
+	if document != null:
+		document.text = text
+		document.is_modified = true
+		text_edited.emit(document)
+
+## The column of the opening quote of the double-quoted string currently open at `column`,
+## or -1 when `column` isn't inside one (also -1 inside a comment, or inside a single-quoted
+## string — StringName widening only targets the project's standard `"` strings).
+func _open_double_quote_start(line_text: String, column: int) -> int:
+	var quote_start := -1
+	var quote := ""
+	for i in mini(column, line_text.length()):
+		var ch := line_text.substr(i, 1)
+		if quote_start >= 0:
+			if ch == quote:
+				quote_start = -1
+		elif ch == "\"" or ch == "'":
+			quote_start = i
+			quote = ch
+		elif ch == "#":
+			return -1
+	return quote_start if quote == "\"" else -1
 
 ## On Enter, expands a `strenum Name: a, b, c` line into a class_name holder of prefixed
 ## StringName consts. Returns true (consumes the Enter) when an expansion happened.
@@ -274,6 +336,8 @@ func _apply_typing_fixes() -> bool:
 	if _quick_symbol():
 		return true
 	if _shift_logical_operator():
+		return true
+	if _expand_stringname_const():
 		return true
 	_collapse_double_space()
 	return false
@@ -516,6 +580,36 @@ func _shift_logical_operator() -> bool:
 
 func _is_operand_char(ch: String) -> bool:
 	return _is_word_char(ch) or ch == ")" or ch == "]" or ch == "\"" or ch == "'"
+
+## Typing a second space right after a value-less `const NAME : StringName` declaration
+## auto-fills the project-convention literal: `&"<class>_<name>"` (matches the BodyPart/
+## strenum convention). Requires the file to declare a `class_name` (the literal's prefix);
+## without one there is nothing to qualify the value with, so the keys fall through to the
+## normal double-space collapse.
+func _expand_stringname_const() -> bool:
+	var line := get_caret_line()
+	var column := get_caret_column()
+	if column < 2:
+		return false
+	var line_text := get_line(line)
+	if line_text.substr(column - 1, 1) != " " or line_text.substr(column - 2, 1) != " ":
+		return false
+	if _in_string_or_comment(line_text, column):
+		return false
+	var const_name := StringNameConstExpander.match_declaration(line_text.substr(0, column - 2))
+	if const_name.is_empty():
+		return false
+	var class_name_str := DocumentScanner.declared_class_name(text)
+	if class_name_str.is_empty():
+		return false
+	var value := StringNameConstExpander.value_literal(class_name_str, const_name)
+	_suppress_text_signal = true
+	remove_text(line, column - 2, line, column)
+	set_caret_line(line)
+	set_caret_column(column - 2)
+	insert_text_at_caret(" = &\"%s\"" % value)
+	_suppress_text_signal = false
+	return true
 
 func _collapse_double_space() -> void:
 	var line := get_caret_line()

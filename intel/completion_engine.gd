@@ -90,7 +90,7 @@ func symbol_at(text: String, line: int, column: int) -> String:
 func complete(text: String, line: int, column: int) -> Array[CompletionItem]:
 	var prefix_region := _line_prefix(text, line, column)
 	if _is_type_position(prefix_region):
-		return _dedup(_type_completions())
+		return _dedup(_type_completions(text))
 	var chain := _chain_expression(prefix_region)
 	if not chain.is_empty():
 		return _dedup(_chain_completions(text, chain))
@@ -265,8 +265,11 @@ func _is_type_position(prefix_region: String) -> bool:
 		or _re_type_param.search(prefix_region) != null \
 		or _re_type_return.search(prefix_region) != null
 
-func _type_completions() -> Array[CompletionItem]:
+func _type_completions(text: String) -> Array[CompletionItem]:
 	var items: Array[CompletionItem] = []
+	# Current-document enums are valid type hints in-file (`var x: MyEnum`); rank them first.
+	for enum_name in DocumentScanner.enum_values(text):
+		items.append(CompletionItem.new(enum_name, CompletionItem.Kind.ENUM, "enum", "", CompletionItem.LOC_LOCAL))
 	for class_name_str in _project_index.class_names():
 		items.append(CompletionItem.new(class_name_str, CompletionItem.Kind.CLASS, "", "", CompletionItem.LOC_USER))
 	for builtin in GdScriptLexicon.BUILTIN_TYPES:

@@ -90,6 +90,18 @@ static func entries() -> Array[DocEntry]:
 	e.append(DocEntry.new(TYPING, "String enums",
 		"'strenum Name: a, b, c' expands to a class_name holding prefixed StringName consts.",
 		"strenum Direction: north, south\n→ const north: StringName = &\"direction_north\""))
+	e.append(DocEntry.new(TYPING, "StringName const value",
+		"A value-less 'const NAME : StringName' is filled in on a second space, with a literal prefixed by the file's class_name.",
+		"# inside class_name Pawn\nconst edible : StringName  →  const edible : StringName = &\"pawn_edible\""))
+	e.append(DocEntry.new(TYPING, "StringName by default",
+		"String literals are StringNames by default: any var/const declaration (untyped, ':=', or ': StringName') gets the & inserted as you close the quote. The only way to a plain String is right-click → Convert to String.",
+		"var x = \"edible\"   →   var x = &\"edible\"   (auto-typed: var x: StringName = &\"edible\")"))
+	e.append(DocEntry.new(TYPING, "Convert to String",
+		"Right-click a StringName declaration line → Convert to String. Strips the & and pins an explicit ': String' so it won't be re-promoted. (Reverse offered on a String line.)",
+		"var x: StringName = &\"edible\"   →   var x: String = \"edible\""))
+	e.append(DocEntry.new(TYPING, "Apostrophe → double-quote",
+		"The bare apostrophe key always types a double-quote (no Shift needed) since this project's strings are always written with \".",
+		"'   →   \" (auto-paired: \"\" with the caret between)"))
 	e.append(DocEntry.new(TYPING, "Auto spacing",
 		"After typing settles, assignment '=' and 'name: type' are normalized (comparison / ':=' / '=>' left alone).",
 		"var x=5   →   var x = 5"))
