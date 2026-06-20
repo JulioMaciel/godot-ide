@@ -1,0 +1,68 @@
+extends "res://tests/framework/node_test_case.gd"
+## e2e for CodeEditorView (a real CodeEdit mounted in the scene tree). Covers the synchronous
+## buffer/document API and config; the as-you-type fixes fire on the DEFERRED text_changed
+## (our runner has no await), so their pure logic is covered in the respective *_test suites.
+
+var _edited := false
+
+
+func _make_view(content: String) -> CodeEditorView:
+	var view: CodeEditorView = _mount(CodeEditorView.new())  # _ready connects signals
+	var doc := EditorDocument.new("res://x.gd", content)
+	var highlighter := GdScriptHighlighterFactory.create(content)
+	view.bind_document(doc, highlighter, 4)
+	return view
+
+
+func test_bind_document_sets_text_and_registers_comment_delimiter() -> void:
+	var view := _make_view("var x := 1")
+	assert_eq(view.text, "var x := 1")
+	assert_eq(view.document.text, "var x := 1")
+	# Guards the documented gotcha: without the `#` comment delimiter CodeEdit mis-tracks
+	# is_in_string and wraps completion options in quotes.
+	assert_true(view.has_comment_delimiter("#"))
+
+
+func test_set_document_text_syncs_document_caret_and_emits() -> void:
+	var view := _make_view("old")
+	view.text_edited.connect(func(_d: EditorDocument) -> void: _edited = true)
+	view.set_document_text("new line\nsecond", 1, 3)
+	assert_eq(view.text, "new line\nsecond")
+	assert_eq(view.get_caret_line(), 1)
+	assert_eq(view.get_caret_column(), 3)
+	assert_eq(view.document.text, "new line\nsecond")
+	assert_true(view.document.is_modified)
+	assert_true(_edited)
+
+
+func test_apply_quick_fix_replaces_one_line() -> void:
+	var view := _make_view("var x = 1\nvar y = 2")
+	view.apply_quick_fix(0, "var x := 1")
+	assert_eq(view.get_line(0), "var x := 1")
+	assert_eq(view.get_line(1), "var y = 2")
+	assert_eq(view.document.text, "var x := 1\nvar y = 2")
+
+
+func test_apply_diagnostics_and_lookup_by_line() -> void:
+	var view := _make_view("var x := 1\nbad line\nok")
+	var diags: Array[Diagnostic] = [Diagnostic.new(Diagnostic.Severity.ERROR, 1, "bad stuff")]
+	view.apply_diagnostics(diags)
+	assert_eq(view.diagnostic_at_line(1), "bad stuff")
+	assert_eq(view.diagnostic_at_line(0), "")
+	# Re-applying with an empty set clears prior marks.
+	view.apply_diagnostics([] as Array[Diagnostic])
+	assert_eq(view.diagnostic_at_line(1), "")
+
+
+func test_open_double_quote_start() -> void:
+	var view := _make_view("")
+	assert_eq(view._open_double_quote_start("var s = \"hi", 10), 8)  # caret inside the string
+	assert_eq(view._open_double_quote_start("var s = x", 9), -1)     # not in a string
+	assert_eq(view._open_double_quote_start("# \"comment", 9), -1)   # inside a comment
+
+
+func test_in_string_or_comment() -> void:
+	var view := _make_view("")
+	assert_true(view._in_string_or_comment("x = \"hi", 7))
+	assert_false(view._in_string_or_comment("x = 1", 5))
+	assert_true(view._in_string_or_comment("# comment", 9))

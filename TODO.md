@@ -13,18 +13,25 @@ Testing solution: an **in-repo runner** (`tests/framework/`, zero deps — GdUni
 trialled then dropped). Unified convention in `tests/unit/<source>_test.gd`
 (`extends "res://tests/framework/test_case.gd"`), run via `tests/run_tests.ps1`
 (exit 0 pass / 1 fail). The "run tests after any change" rule is in `CLAUDE.md` (Testing
-section + standing decision). Initial suite covers the pure-logic core (intel/ +
-features/ helpers + core/session_store): 14 suites, 60 cases, all green. See the
-2026-06-19 DEVLOG entries.
+section + standing decision). See the 2026-06-19 DEVLOG entries.
 
-**Remaining (incremental backfill toward "all features covered"):**
-- Node controllers (completion/auto-save/auto-type/auto-format, diagnostics, traits, find/search).
-- UI / CodeEdit `scene_runner` e2e (mind the DummyDisplayServer caveats in `CLAUDE.md`).
-- Remaining intel/ classes: `type_resolver`, `class_db_index`, `project_class_index`,
-  `builtin_type_members`, `trait_index`, `completion_item_mapper` (needs a live CodeEdit).
-- Other pure helpers not yet covered: `enum_strenum_convert`, `new_line_sugar`,
-  `quick_fix`/`signal_call_fix`, `stringname_*`, `string_type_convert`, `trait_collision`,
-  `gd_code_mask`, `editor_group_tree`, `shortcut_*`, `syntax_colors`/`syntax_color_*`.
+**Status: 45 suites / 185 cases, all green.** Covered: the whole pure-logic layer (intel/ engine +
+indexes + resolver; features/ helpers, sugar, fixers, linter, trait parse/sync/collision); all
+Settings-backed stores (via the `Settings.use_config_for_test` seam); file-IO scanners; the
+`auto_save`/`auto_format` controllers; comprehensive shortcuts (every default round-trips + unique +
+complete); `editor_group_tree`; a CodeEditorView e2e foothold; the **`gdscript_checker` subprocess**
+pipeline; and the **completion popup** e2e (incl. `completion_item_mapper`). The runner has a
+zero-assertion safety net and **async support** (`_await_frames` / `_await_until`).
+
+**Remaining backfill toward "all features covered"** (each item lists its blocker):
+- **As-you-type fixes** in `code_editor_view` (sugar/abbrev/dict-brace/etc.): now reachable via
+  `_await_frames` (they fire on deferred `text_changed`) — just not written yet.
+- **UI-coupled controllers** (`find`/`search`/`diagnostics`/`trait`/`auto_type`): need a
+  `CodeEditorView`/panel double or scene e2e (pure cores already covered).
+- **`project_diagnostics_runner`** (batch scan): subprocess-per-file; async like `gdscript_checker`.
+- **Shell key→feature dispatch** (`_dispatch_shortcut`): full `EditorShell` boot is side-effecting
+  (DEFAULT_PROJECT_DIR scan + real session read/autosave) — manual/full-e2e only.
+- **More UI / CodeEdit** (tab/group, panels, dialogs, menus, highlighter factory, `editor_shell`).
 - Optional: CI wiring (GitHub Actions) running `run_tests.ps1`.
 
 # Organize temp files

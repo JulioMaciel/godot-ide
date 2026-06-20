@@ -141,6 +141,14 @@ and exits 0 (all pass) / 1 (any failure or none found).
 - Tests that touch disk inject a temp path (e.g. `SessionStore.new("user://…test.cfg")`)
   and clean up in `after_test()` — never write into the project tree or the real
   `user://session.cfg`.
+- **Bases** (extend the closest fit): `test_case` (plain) · `settings_test_case` (isolates the
+  `Settings` autoload onto a temp config) · `node_test_case` (+ `_mount(node)` into the tree so
+  `_ready` runs) · `temp_dir_test_case` (a throwaway `.gd` tree on disk).
+- **Async/e2e:** a test may be a coroutine — the runner `await`s it. Use `await _await_frames(n)`
+  for deferred (`call_deferred`/`text_changed`) work and `await _await_until(predicate, ms)` for
+  threaded/subprocess work (e.g. `GdScriptChecker`). Real completion options only populate after a
+  genuine `request_code_completion(true)` trigger (see `completion_e2e_test`), not bare
+  `apply()`+`update_code_completion_options()`.
 
 **Run (the gate):**
 ```powershell
@@ -155,14 +163,30 @@ Exit codes: **0 = all pass · 1 = any failure (or no tests found).** The wrapper
 **THE RULE — after ANY change:** run the fast unit suite **plus** any tests
 covering the area you touched; run the **full** suite (`tests\run_tests.ps1`)
 before declaring a feature done. A change is not complete until its tests pass.
-When you add a feature, add/extend its `_test.gd` suite (the goal is full coverage,
-reached incrementally — controllers + UI/e2e are the remaining backfill).
+
+**ALWAYS add tests with the change — non-negotiable:**
+- **New feature →** add (or extend) its `<source>_test.gd` suite covering the new
+  behaviour. A feature without tests is not done.
+- **Bug fix →** first add a **regression test** that reproduces the bug (it should
+  fail against the old code), then make it pass with the fix. Name it for the
+  scenario so the bug can't silently come back.
+
+The goal is full coverage, reached incrementally — the pure-logic layer is covered;
+Settings-backed stores, controllers, and UI/e2e are the remaining backfill (see
+`DEVLOG.md` for the blocker each needs).
 
 **GOTCHA:** the runner framework needs no class cache, but a test that references a
 project `class_name` (e.g. `SpacingFormatter`) does — like the app itself. On a fresh
 checkout / after adding a new `class_name`, run `--editor --quit` once to refresh
 `.godot/global_script_class_cache.cfg`, else those suites fail to load. A scene whose
 root script fails to parse **hangs** (never quits) — keep the runner parse-clean.
+
+**GOTCHA (runner limit):** a GDScript runtime error inside a test (e.g. a null method
+call) isn't catchable — it aborts the test method, so write **assertion-driven** tests and
+avoid unguarded ops that hard-error. The runner counts assertions and **fails any test that
+ran zero** (catches early-abort/empty tests), but a crash *after* the first assert can still
+slip through — so also scan stderr for `SCRIPT ERROR` when running. Node-based tests must
+mount via `node_test_case._mount` (attaches to the runner, not the busy Window root).
 
 ---
 

@@ -1115,3 +1115,183 @@ injected-path tweak stays (still the right call for temp-file testing).
 **Verified:** full suite **60/60 green, exit 0**; `--editor --quit` clean on stderr after
 removal; break-one → exit 1; cold-cache behavior understood (runner runs and reports;
 project-class-referencing suites need the cache, same as the app).
+
+---
+
+## 2026-06-19 (later) — Coverage backfill toward "all features covered" (pure layer)
+
+Expanded the suite from 14→**33 suites / 132 cases**, all green, in three waves of
+**pure** (no Node/UI/Settings/subprocess) classes:
+- **features/ helpers (9):** `gd_code_mask`, `new_line_sugar`, `enum_strenum_convert`,
+  `stringname_const_expander`, `string_type_convert`, `stringname_literal_context`,
+  `signal_call_fix`, `quick_fix` (+ `quick_fix_option`), `trait_collision`.
+- **intel/ (6):** `variant_type_names`, `builtin_type_members`, `class_db_index`
+  (ClassDB available headless — asserts on stable members like `Node2D.position`),
+  `project_class_index` + `type_resolver` + `trait_index` (all driven via `update_file`
+  / in-memory text, no disk scan).
+- **core/theme pure data (4):** `shortcut_defaults`, `syntax_color_catalog`,
+  `syntax_color_store` (only the pure `type_id`/`name_id` + `CAT_*` consts), `search_match`.
+
+**Deliberately deferred (the remaining path to full coverage), with the blocker each
+needs:**
+- **Settings-backed stores** — `HiddenPathsStore`, `ShortcutRegistry` (override-init +
+  `rebind`/`reset`), `SyntaxColorStore` (`has`/`color_of`/`set_color`/`clear`),
+  `SyntaxColors` (resolver over the store). `Settings._store_value` persists to
+  `user://settings.cfg` on every write and getters read mutable global state → tests
+  would be non-deterministic and could clobber the user's config. **Recommended seam:**
+  give the `Settings` autoload an injectable/overridable config path for tests (same
+  pattern `SessionStore` got), then these become straightforward.
+- **Node controllers** — `auto_save`/`auto_type`/`auto_format`/`completion`/`find`/
+  `search`/`diagnostics`/`trait` controllers, `project_diagnostics_runner`: need Node
+  lifecycle + timers/signals (and usually Settings). Integration tests via a scene.
+- **Subprocess** — `gdscript_checker`, `project_diagnostics_runner`: spawn `OS.execute`
+  (~0.2–1s each); slow integration tests.
+- **File-IO scanners** — `project_files`, `project_search`: testable against a temp dir
+  (medium effort).
+- **UI / CodeEdit** — `code_editor_view`, `tab_strip`, `editor_group(_tree)`,
+  `project_file_tree`, `status_bar`, panels/dialogs/menus, `completion_item_mapper`
+  (needs a live `CodeEdit`), `gdscript_highlighter_factory`, and `editor_shell`: need
+  scene-based e2e (mind the DummyDisplayServer caveats in `CLAUDE.md`).
+- Trivial constant-only files (`shortcut_actions`, `settings_keys`, `gdscript_lexicon`,
+  `debug_log`) intentionally skipped — no logic to test.
+
+---
+
+## 2026-06-19 (later) — Settings test-seam + Settings-backed store coverage (36 suites / 152 cases)
+
+Built the deferred **Settings-isolation seam** and used it to cover the four Settings-backed
+classes. All green.
+
+- **Seam (`core/settings.gd`):** `const _CONFIG_PATH` → `const DEFAULT_CONFIG_PATH` +
+  `var _config_path`; added `use_config_for_test(path)` which redirects persistence to `path`
+  and reloads a fresh `ConfigFile` (clean slate). The autoload is a singleton the stores call
+  statically, so the seam has to live on Settings itself (can't inject per-store). Mirrors the
+  `SessionStore` injected-path pattern.
+- **Shared base (`tests/framework/settings_test_case.gd`):** `before_test()` points Settings at
+  a throwaway `user://gdide_settings_test.cfg` (so every test starts with **no overrides** →
+  deterministic, and the real `user://settings.cfg` is never written); `after_test()` restores
+  the live path (read-only) and deletes the temp file. Suites needing their own setup override
+  `before_test()` and call `super.before_test()` first (e.g. ShortcutRegistry builds its
+  instance after isolation so `_init` sees an empty config).
+- **Covered (+3 suites, SyntaxColorStore expanded in place):** `hidden_paths_store` (hide/
+  unhide/idempotence), `shortcut_registry` (defaults, `match_action`, `rebind`/`reset`,
+  persistence across instances, the `binding_changed` signal via a self-captured member),
+  `syntax_color_store` (now incl. `has`/`color_of`/`set_color`/`clear`/`clear_all`),
+  `syntax_colors` (resolution order: per-name → category → ThemeProvider default).
+
+**Remaining backfill:** Node controllers, subprocess (`gdscript_checker`/diagnostics runner),
+file-IO scanners (`project_files`/`project_search`), and UI/CodeEdit e2e — all need
+scene/Node/subprocess harnesses, not just Settings isolation.
+
+---
+
+## 2026-06-19 (later) — File-IO scanners + debounce controllers (40 suites / 164 cases)
+
+Two new test harnesses + coverage of the disk scanners and the timing controllers. All green;
+no leaked-object warnings (nodes freed in teardown).
+
+- **`tests/framework/temp_dir_test_case.gd`** — builds a throwaway `user://gdide_scan_test/`
+  tree (`a.gd`, `sub/b.gd`, `.hidden/c.gd`, `notes.txt`) before each test and recursively
+  removes it after. Covers **`project_files`** (recursive `.gd` listing skips dot-dirs +
+  non-`.gd`) and **`project_search`** (matches across files; empty query/root; **provider
+  overrides disk** when a file is "open").
+- **`tests/framework/node_test_case.gd`** (extends `settings_test_case`) — `_mount(node)` adds
+  a Node under the scene root so its `_ready` runs, with auto-`free()` teardown. Covers the two
+  debounce controllers **`auto_save_controller`** and **`auto_format_controller`**: the timer is
+  (re)started only when the toggle is on, and its `timeout` emits `save_due`/`format_due`. The
+  timer signal is fired directly (`ctrl._timer.timeout.emit()`) so tests don't wait out the
+  real 0.6–1.5s debounce — and the runner has no async/await support anyway.
+
+**Still deferred (UI-coupled — need a `CodeEditorView`/panel double or scene e2e):** the
+`find`/`search`/`completion`/`auto_type` controllers (their pure cores — `TextSearch`,
+`ProjectSearch`, `CompletionEngine` — are already covered), `diagnostics`/`trait` controllers,
+the `gdscript_checker`/diagnostics-runner **subprocess** path, and all `ui/` + `editor_shell`
+CodeEdit e2e.
+
+---
+
+## 2026-06-19 (later) — Comprehensive shortcut coverage + CodeEditorView e2e + runner hardening (41 suites / 173 cases)
+
+Requested: guarantee the custom-feature **shortcuts** are covered; plus push into the e2e layer.
+
+- **Shortcuts (registry-level, the robust guarantee)** — `shortcut_registry_test` now asserts
+  **every** default in `ShortcutDefaults.ordered_actions()` round-trips (build the key event from
+  its binding → `match_action` returns that action), that no two defaults share a combo, and that
+  `ordered_actions` covers every binding. Combined with the existing rebind/reset/persist/signal
+  tests, the shortcut system is comprehensively covered at the unit level. **Not covered:** the
+  shell's key→feature dispatch glue (`_dispatch_shortcut`), because booting `EditorShell` is
+  side-effecting (`DEFAULT_PROJECT_DIR` scan + real `SessionStore` read + session-autosave timer);
+  that thin `match` stays a manual/full-e2e gap.
+- **CodeEditorView e2e** (`code_editor_view_test`, via the new node-mount base) — a real `CodeEdit`
+  mounted in the tree: `bind_document` sets text + registers the `#` comment delimiter (guards the
+  documented is_in_string/quote-wrapping gotcha), `set_document_text`/`apply_quick_fix` sync the
+  document + caret + emit `text_edited`, `apply_diagnostics`/`diagnostic_at_line` mark + clear, and
+  the pure view helpers `_open_double_quote_start`/`_in_string_or_comment`. The as-you-type fixes
+  fire on the **deferred** `text_changed` (no await in the runner), so their pure logic stays in the
+  per-feature suites.
+
+**Two runner bugs found & fixed (a real false-pass):**
+1. `node_test_case._mount` added to the **Window root**, which is "busy setting up children" during
+   the runner's `_ready` → `add_child` failed → controllers' `_ready` never ran → `_timer` null →
+   `request()` hard-errored. Now mounts under the **runner node** (exposed via
+   `Engine.set_meta(&"gdide_test_host")`). The earlier `auto_save`/`auto_format` suites were
+   silently false-passing because of this.
+2. **A GDScript runtime error inside a test isn't catchable** (no try/catch) — it aborts the method
+   and the runner counted "no failures" as a pass. Added an **assertion counter** (every assert
+   funnels through `_record`); the runner now **fails any test that ran zero assertions** (early
+   abort or empty test). Verified with a throwaway probe (empty test + crash-before-assert → both
+   reported FAIL). This is the best available guard given the language limitation.
+
+---
+
+## 2026-06-19 (later) — EditorGroupTree e2e; mapper/checker hit the async wall (42 suites / 179 cases)
+
+- **`editor_group_tree`** — covered the split-layout binary tree on detached nodes (no live tree
+  needed): `create_root`/`split`/nested split → `group_count`, `remove` collapse (and never below
+  the last group), `group_of`/`has_path` lookup, and the `group_created` signal count. `EditorGroup`
+  (VBoxContainer) + `TabStrip` (TabBar) instantiate fine headless.
+- **`completion_item_mapper`** — attempted, then dropped: `get_code_completion_options()` only
+  populates with an **active** popup (a real `request_code_completion` context), not bare
+  `apply()` + `update_code_completion_options()`. A robust test needs a full completion-popup
+  trigger → belongs with the completion e2e.
+- **`gdscript_checker`** — not unit-testable as-is: it runs the compiler on a background `Thread`
+  and emits `checked` via `call_deferred`, so the result can't be observed synchronously.
+
+**The wall:** nearly everything left — the `gdscript_checker`/diagnostics-runner subprocess, the
+completion popup + `completion_item_mapper`, the deferred as-you-type fixes, and the
+find/search/completion/diagnostics/trait controllers — is **async or deferred-frame** based. The
+runner is synchronous (no `await`). The gating next step for further coverage is to **add
+await/frame support to the runner** (run a test method as a coroutine, await it, pump N idle
+frames for deferred/threaded work), then these become reachable. Until then they're a documented
+gap, with their pure cores already covered.
+
+---
+
+## 2026-06-19 (later) — Async runner + subprocess & completion-popup e2e (45 suites / 185 cases)
+
+Built the async runner support flagged above, then used it to reach the previously-blocked async
+layers. All green; clean stderr.
+
+- **Async runner** — `_ready`/`_run_suite` are now coroutines; the per-test call is
+  `@warning_ignore("redundant_await") await suite.call(method_name)` (waits for a coroutine test,
+  harmless for sync ones). `test_case` gains `var tree: SceneTree` (injected) + `_await_frames(n)`
+  (pump idle frames for deferred work) and `_await_until(predicate, timeout_ms)` (wall-clock pump
+  for threaded/subprocess work). Confirmed the await is real with a **self-validating**
+  `async_smoke_test`: it asserts a `call_deferred` ran only *after* `await _await_frames(1)` — if
+  the runner didn't actually wait, zero assertions run before the check and the zero-assertion guard
+  fails it. (So a broken await can't masquerade as green.)
+- **`gdscript_checker` (subprocess e2e)** — runs the REAL compiler via the running binary
+  (`OS.get_executable_path()`) against a minimal temp project (`project.godot` + `bad.gd`/`good.gd`),
+  awaits the `checked` signal: broken script → ERROR diagnostic on this file, clean → none,
+  out-of-root path → no-op. This covers the whole compiler-diagnostics pipeline end-to-end.
+- **Completion popup e2e** (`completion_e2e_test`) — a real `CodeEditorView` wired to
+  `CompletionController`+`CompletionEngine`; `request_code_completion(true)` runs the full pipeline
+  and `get_code_completion_options()` is asserted (local symbol offered with `KIND_FUNCTION`; type
+  position offers `Vector2`). This also covers **`CompletionItemMapper`** through a real trigger
+  (the only context where the popup list actually populates).
+- Refactor: `_write`/`_rmtree` moved into `test_case` (shared by `temp_dir_test_case` + the checker
+  suite). New base list documented in `CLAUDE.md`.
+
+**Remaining:** the find/search/diagnostics/trait controllers (panel/view doubles or scene e2e),
+the as-you-type fixes in `code_editor_view` (now reachable via `_await_frames` — not yet written),
+the shell key→feature dispatch (full-boot side effects), and the rest of `ui/` + `editor_shell`.

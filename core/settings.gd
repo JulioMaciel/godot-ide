@@ -5,14 +5,23 @@ extends Node
 
 signal settings_changed(section: StringName, key: StringName)
 
-const _CONFIG_PATH := "user://settings.cfg"
+const DEFAULT_CONFIG_PATH := "user://settings.cfg"
 
 var _config := ConfigFile.new()
+var _config_path := DEFAULT_CONFIG_PATH
 
 func _ready() -> void:
-	var err := _config.load(_CONFIG_PATH)
+	var err := _config.load(_config_path)
 	if err != OK and err != ERR_FILE_NOT_FOUND:
-		push_warning("Settings: failed to load %s (err %d)" % [_CONFIG_PATH, err])
+		push_warning("Settings: failed to load %s (err %d)" % [_config_path, err])
+
+## Test-only seam: redirect persistence to `path` and reload from it (a fresh, isolated
+## config), so Settings-backed code can be exercised without touching the real
+## user://settings.cfg. Pass DEFAULT_CONFIG_PATH to restore the live config.
+func use_config_for_test(path: String) -> void:
+	_config_path = path
+	_config = ConfigFile.new()
+	_config.load(_config_path)
 
 func get_int(section: StringName, key: StringName, default_value: int) -> int:
 	var value: int = _config.get_value(section, key, default_value)
@@ -44,9 +53,9 @@ func set_string_array(section: StringName, key: StringName, value: PackedStringA
 
 func _store_value(section: StringName, key: StringName, value: Variant) -> void:
 	_config.set_value(section, key, value)
-	var err := _config.save(_CONFIG_PATH)
+	var err := _config.save(_config_path)
 	if err != OK:
-		push_warning("Settings: failed to save %s (err %d)" % [_CONFIG_PATH, err])
+		push_warning("Settings: failed to save %s (err %d)" % [_config_path, err])
 	settings_changed.emit(section, key)
 
 ## Drops an entire section (used to reset a group of related values, e.g. all syntax-colour overrides).
@@ -54,7 +63,7 @@ func erase_section(section: StringName) -> void:
 	if not _config.has_section(section):
 		return
 	_config.erase_section(section)
-	var err := _config.save(_CONFIG_PATH)
+	var err := _config.save(_config_path)
 	if err != OK:
-		push_warning("Settings: failed to save %s (err %d)" % [_CONFIG_PATH, err])
+		push_warning("Settings: failed to save %s (err %d)" % [_config_path, err])
 	settings_changed.emit(section, &"")

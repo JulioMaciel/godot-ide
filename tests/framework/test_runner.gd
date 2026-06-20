@@ -20,6 +20,10 @@ var _failure_details: Array[String] = []
 
 
 func _ready() -> void:
+	# Expose this node as the mount point for Node-based tests. Children must attach HERE, not to
+	# the Window root (which is "busy setting up children" while this _ready runs, so add_child to
+	# it fails). See node_test_case._mount.
+	Engine.set_meta(&"gdide_test_host", self)
 	var filters := OS.get_cmdline_user_args()  # `-- foo` runs only suites whose path has "foo"
 	var files := _discover(TESTS_ROOT, filters)
 	files.sort()
@@ -35,20 +39,30 @@ func _ready() -> void:
 			continue
 		var suite: Object = script.new()
 		if is_instance_of(suite, TEST_CASE):
-			_run_suite(suite, path.get_file())
+			await _run_suite(suite, path.get_file())
 	_report()
 	get_tree().quit(1 if (_failed > 0 or _passed == 0) else 0)
 
 
 @warning_ignore("unsafe_method_access", "unsafe_property_access")
 func _run_suite(suite: Object, suite_name: String) -> void:
+	suite.tree = get_tree()  # inject SceneTree for async tests (_await_frames/_await_until)
 	suite.before()
 	for method_name in _test_methods(suite):
 		suite._failures.clear()
+		suite._assertion_count = 0
 		suite.before_test()
-		suite.call(method_name)
+		# Await the test in case it's a coroutine (await inside); harmless for sync tests. This
+		# is what lets a test wait out deferred/threaded work before its assertions are checked.
+		@warning_ignore("redundant_await")
+		await suite.call(method_name)
 		suite.after_test()
 		var fails: Array = suite._failures.duplicate()
+		# A test that recorded zero assertions either aborted early (a runtime error inside a test
+		# is NOT catchable in GDScript and would otherwise count as a pass) or asserts nothing — both
+		# are bugs, so fail it.
+		if fails.is_empty() and suite._assertion_count == 0:
+			fails = ["no assertions ran (early abort or empty test?)"]
 		if fails.is_empty():
 			_passed += 1
 			print("  PASS  %s > %s" % [suite_name, method_name])
