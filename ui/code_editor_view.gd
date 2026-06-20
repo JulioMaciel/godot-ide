@@ -62,6 +62,7 @@ func _ready() -> void:
 	caret_changed.connect(_on_caret_changed)
 	code_completion_requested.connect(_on_code_completion_requested)
 	focus_exited.connect(_on_focus_exited)
+	focus_entered.connect(_on_focus_entered)
 	_comment_gutter = LineCommentGutter.new()
 	_comment_gutter.attach(self)
 	_comment_gutter.toggle_requested.connect(toggle_comment)
@@ -124,7 +125,7 @@ func _configure(highlighter: CodeHighlighter, tab_size: int) -> void:
 	add_theme_color_override(&"selection_color", ThemeProvider.SELECTION)
 	add_theme_color_override(&"current_line_color", ThemeProvider.CURRENT_LINE)
 	add_theme_color_override(&"line_number_color", ThemeProvider.FG_DIM)
-	highlight_current_line = Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.HIGHLIGHT_CURRENT_LINE, true)
+	_apply_current_line_highlight()
 
 ## Drop target for a tab dragged onto the editing area (CodeEdit otherwise swallows the drop search
 ## at its own mouse_filter STOP before it ever reaches the owning EditorGroup ancestor — see
@@ -710,6 +711,16 @@ func _on_caret_changed() -> void:
 func _on_focus_exited() -> void:
 	if document != null:
 		line_left.emit(self, get_caret_line())
+	# The current-line highlight is drawn from caret position alone, regardless of focus —
+	# without this it stays visible on a CodeEdit that is no longer the focused panel.
+	highlight_current_line = false
+
+func _on_focus_entered() -> void:
+	_apply_current_line_highlight()
+
+## Shows the current-line highlight only when both the setting is on AND this view has focus.
+func _apply_current_line_highlight() -> void:
+	highlight_current_line = has_focus() and Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.HIGHLIGHT_CURRENT_LINE, true)
 
 ## Comments/uncomments the focused line, or the whole selected block (commenting if any line
 ## isn't yet commented, else uncommenting — see CommentToggle). Driven by the gutter affordance
@@ -754,7 +765,7 @@ func _range_in_mirror(from_line: int, to_line: int) -> bool:
 ## Re-applies the line-decoration settings live (current-line highlight + the comment gutter),
 ## called by the shell when their toggles change.
 func refresh_line_decorations() -> void:
-	highlight_current_line = Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.HIGHLIGHT_CURRENT_LINE, true)
+	_apply_current_line_highlight()
 	if _comment_gutter != null:
 		_comment_gutter.refresh()
 	if _doc_renderer != null:

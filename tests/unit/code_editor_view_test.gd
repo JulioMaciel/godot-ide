@@ -66,3 +66,15 @@ func test_in_string_or_comment() -> void:
 	assert_true(view._in_string_or_comment("x = \"hi", 7))
 	assert_false(view._in_string_or_comment("x = 1", 5))
 	assert_true(view._in_string_or_comment("# comment", 9))
+
+
+# Regression: the current-line highlight is drawn from caret position alone, regardless of
+# focus, so a view left behind on tab/panel switch kept showing it as if still active.
+func test_current_line_highlight_only_shows_while_focused() -> void:
+	var view := _make_view("var x := 1")
+	view.grab_focus()
+	assert_true(view.highlight_current_line)
+	view.release_focus()
+	assert_false(view.highlight_current_line)
+	view.grab_focus()
+	assert_true(view.highlight_current_line)

@@ -44,6 +44,9 @@ func refresh() -> void:
 	if _view == null or not _enabled():
 		visible = false
 		return
+	if not _view.has_selection() and _view.get_line(_view.get_caret_line()).strip_edges().is_empty():
+		visible = false
+		return
 	var rect := _view.get_rect_at_line_column(_view.get_caret_line(), 0)
 	if rect.position.y < 0:  # the focused line is not currently visible
 		visible = false
