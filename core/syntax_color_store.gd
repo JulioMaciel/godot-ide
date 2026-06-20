@@ -6,7 +6,9 @@ class_name SyntaxColorStore
 const PREFIX_TYPE := "type:"     # a specific built-in type, e.g. type:int
 const PREFIX_NAME := "name:"     # a specific user class / enum / trait, e.g. name:Creature
 const CAT_NUMERIC := &"cat:numeric"       # int + float
+const CAT_BUILTIN_TYPE := &"cat:builtin_type" # all built-in types (String, Vector2, Array, …)
 const CAT_USER_CLASS := &"cat:user_class" # all project class names
+const CAT_ENUM := &"cat:enum"             # all enum names
 const CAT_TRAIT := &"cat:trait"           # all trait names
 const CAT_STRENUM := &"cat:strenum"       # all string-enum holders
 const CAT_KEYWORD := &"cat:keyword"       # all language keywords

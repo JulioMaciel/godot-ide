@@ -1,10 +1,12 @@
 class_name DiagnosticsController
 extends Node
 ## Owns the diagnostics state from three sources, **merged** per file: the GDScript compiler
-## (`--check-only`, red errors, on save/focus), the in-process style linter (`GdLinter`, yellow
-## warnings, debounced as you type), and trait-mirror collision warnings (`TraitCollision`, same
-## debounced pass). Gated independently by `editor/diagnostics`, `editor/lint_warnings` and
-## `editor/traits_enabled`. Thin policy layer; the shell renders.
+## (`--check-only`, red errors), the in-process style linter (`GdLinter`, yellow warnings), and
+## trait-mirror collision warnings (`TraitCollision`). The shell runs a validation pass only when
+## the user *settles* — leaving the edited line, blurring the view, explicit save, or tab
+## activation — never mid-typing (so the Problems panel doesn't churn over half-typed code). Gated
+## independently by `editor/diagnostics`, `editor/lint_warnings` and `editor/traits_enabled`. Thin
+## policy layer; the shell renders.
 
 signal file_diagnostics_changed(file_path: String, diagnostics: Array[Diagnostic])
 signal totals_changed(errors: int, warnings: int)

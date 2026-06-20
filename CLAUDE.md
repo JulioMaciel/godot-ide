@@ -114,6 +114,56 @@ C:\Users\User\Documents\Godot\exe\Godot_v4.6.1-stable_win64.exe --headless --edi
 **GOTCHA: `--editor --quit` can exit 0 _with_ script parse errors — check
 **stderr**, not just the exit code.** (See more headless gotchas below.)
 
+The parse check is necessary but **not sufficient** — pair it with the test suite
+(below). A change is not done until both are clean.
+
+---
+
+# Testing (in-repo runner) — RULE: run after every change
+
+**Framework: our own** ~2-file runner under `tests/framework/` (no third-party
+dependency — fits the pure-GDScript ethos; chosen over GdUnit4/GUT, see standing
+decisions). It discovers `tests/**/*_test.gd`, runs each suite, prints a summary,
+and exits 0 (all pass) / 1 (any failure or none found).
+
+**Layout & convention (unify all tests here — no other pattern):**
+- Suites live in `tests/unit/` (reserve `tests/e2e/` for future UI/scene tests).
+- One suite per source file: `tests/unit/<source>_test.gd`, headed
+  `extends "res://tests/framework/test_case.gd"` (extend **by path**, NOT a
+  `class_name` — so a fresh checkout needs no editor pass for the framework itself).
+- Test methods are named `test_<behavior>()`; override `before()/after()/
+  before_test()/after_test()` for setup/teardown.
+- Assertions are flat methods on the base (record into `_failures`, never abort):
+  `assert_true/false`, `assert_eq/ne` (deep-compares arrays — a `Packed*`/typed
+  array equals a matching literal), `assert_lt/gt`, `assert_null/not_null`,
+  `assert_contains` (string⊃substring), `assert_has`/`assert_has_all` (container
+  membership), `assert_size`, `assert_empty/not_empty`, `fail(msg)`.
+- Tests that touch disk inject a temp path (e.g. `SessionStore.new("user://…test.cfg")`)
+  and clean up in `after_test()` — never write into the project tree or the real
+  `user://session.cfg`.
+
+**Run (the gate):**
+```powershell
+tests\run_tests.ps1               # whole suite
+tests\run_tests.ps1 gd_linter     # only suites whose path contains "gd_linter"
+```
+Exit codes: **0 = all pass · 1 = any failure (or no tests found).** The wrapper runs
+`tests/test_main.tscn` as a **scene** (`--headless --path . res://tests/test_main.tscn`)
+— NOT `-s` — so the project's autoloads (`Settings`) are live during tests. It sets
+`GODOT_BIN` if unset and forwards a filter via `-- <substr>`.
+
+**THE RULE — after ANY change:** run the fast unit suite **plus** any tests
+covering the area you touched; run the **full** suite (`tests\run_tests.ps1`)
+before declaring a feature done. A change is not complete until its tests pass.
+When you add a feature, add/extend its `_test.gd` suite (the goal is full coverage,
+reached incrementally — controllers + UI/e2e are the remaining backfill).
+
+**GOTCHA:** the runner framework needs no class cache, but a test that references a
+project `class_name` (e.g. `SpacingFormatter`) does — like the app itself. On a fresh
+checkout / after adding a new `class_name`, run `--editor --quit` once to refresh
+`.godot/global_script_class_cache.cfg`, else those suites fail to load. A scene whose
+root script fails to parse **hangs** (never quits) — keep the runner parse-clean.
+
 ---
 
 # Architecture map (current)
@@ -194,6 +244,16 @@ overlay (`Esc` closes).
   key): `=`→`+` and `8`→`*` (collide with assignment / the digit 8), and `1`→`!`
   (a bare `1` is valid wherever unary `!` fits). Only the safe input-shifting subset
   ships (`7`→`&&`, `\`→`||`, default off).
+- **Testing = our own in-repo runner** (`tests/framework/`), chosen over GdUnit4 and
+  GUT — don't re-litigate. We trialled GdUnit4 first; for a pure-logic suite it was
+  heavyweight (a large vendored addon against the project's no-deps ethos) and fought
+  Godot 4.6 (its `runtest.cmd` passes `--remote-debug tcp://127.0.0.1:0` — port 0 is
+  rejected — and v6 refuses headless without `--ignoreHeadlessMode`, and a missing
+  class cache hard-failed discovery). A ~2-file runner covers everything we test with
+  zero dependency. Tests run as a **scene**, so the `Settings` autoload is live
+  (sidesteps the `--script`-no-autoloads trap). Revisit only if UI/e2e needs outgrow a
+  hand-rolled harness (input simulation, mocking) — then reassess a framework. See the
+  Testing section above.
 
 ---
 
@@ -203,7 +263,11 @@ overlay (`Esc` closes).
 - `--editor --quit` can exit 0 *with* parse errors — check **stderr**, not just the
   exit code.
 - After adding a new `class_name`, run `--editor --quit` once to refresh
-  `.godot/global_script_class_cache.cfg`, else game runs fail to find it.
+  `.godot/global_script_class_cache.cfg`, else game runs (and any `*_test.gd` that
+  references that class) fail to find it.
+- Run tests via `tests\run_tests.ps1` (the in-repo runner; see the Testing section).
+  It runs `tests/test_main.tscn` as a **scene** so autoloads are live; exit 0 = pass,
+  1 = failure/none-found.
 - `--script` runs do NOT register autoload globals (`Settings`) — any class
   referencing an autoload fails to compile there. Verify autoload-dependent code via
   a normal scene run (`exe --path <proj> res://scene.tscn`), not `--script`.
@@ -237,10 +301,25 @@ overlay (`Esc` closes).
   synchronous. Script `_gui_input` runs **before** CodeEdit's native handler.
 - CodeEdit emits `text_changed` **deferred** (end of frame) — a synchronous test
   reads stale text; await a frame after a keypress.
+- **Register `#` as a comment delimiter** (`add_comment_delimiter("#", "")` in
+  `CodeEditorView._configure`). The syntax highlighter only *colours* comments; it does
+  NOT feed CodeEdit's own region tracking. Without the delimiter, quotes/apostrophes
+  inside `#` comments (e.g. `that's`, a `&"..."` in a docstring) are parsed as real string
+  delimiters, so `is_in_string` is wrongly `>= 0` for every line below — and CodeEdit
+  **auto-wraps all completion options in quotes** (types shown as `"Attribute"`). Default
+  string delimiters `'`/`"` already exist; only the comment one was missing.
+- Typing `:` does NOT re-trigger completion on its own; `_maybe_autocomplete` only fires on
+  `.`/`=`/word chars. For type-hint slots it explicitly re-requests on `:` (gated by
+  `_re_type_hint_colon`) so a stale popup is replaced by types-only.
 - RMB is handled in `CodeEditorView._gui_input`; `context_menu_enabled = false`
   disables CodeEdit's built-in menu in favour of ours.
 - A plain `Window` has **no built-in Escape-to-close** — extend
   `ui/popup_window.gd` (`PopupWindow`).
+- `wrap_controls = true` sizes a `Window` to its content's **combined minimum
+  size** — a tall, variable-height child (e.g. a `ColorPicker` with its
+  swatches/sliders) can stretch the window past the app edge, pushing a button row
+  off-screen. Keep `wrap_controls = false` + an explicit size clamped to
+  `get_tree().root.size`, and put the tall control in a `ScrollContainer`.
 
 **Drag & drop**
 - Godot's drop search climbs the parent chain but **stops at the first control with
@@ -283,7 +362,8 @@ type-aware chain + enum/`match` completion · traits · auto-save · preview tab
 settings + rebindable shortcuts · the typing-assistance batch · find/replace +
 project search + go-to-def (F12) + rename (F2) · diagnostics (compiler + lint +
 quick-fix + batch scan) · docs overlay (Alt+Home) · file-explorer tools ·
-syntax-colour customization · multi-panel split editor groups.
+syntax-colour customization · multi-panel split editor groups · in-repo test
+harness + pure-logic-core unit suite (see Testing section).
 
 **Forward-looking candidates:** `TODO.md`.
 

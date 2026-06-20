@@ -21,9 +21,15 @@ const LK_FILES := &"files"        # PackedStringArray: a leaf group's open files
 const LK_ACTIVE := &"active"      # String: the leaf group's active file
 
 var _config := ConfigFile.new()
+var _path: String
+
+## `p_path` defaults to the real session file; tests inject a temp path to avoid
+## clobbering the user's session.
+func _init(p_path: String = _PATH) -> void:
+	_path = p_path
 
 func load_session() -> void:
-	_config.load(_PATH)
+	_config.load(_path)
 
 func open_files() -> PackedStringArray:
 	var value: PackedStringArray = _config.get_value(_SECTION, _K_OPEN, PackedStringArray())
@@ -51,4 +57,4 @@ func save(layout_tree: Dictionary, open_paths: PackedStringArray, active_path: S
 	_config.set_value(_SECTION, _K_OPEN, open_paths)  # back-compat / fallback restore
 	_config.set_value(_SECTION, _K_ACTIVE, active_path)
 	_config.set_value(_SECTION, _K_CARETS, carets)
-	_config.save(_PATH)
+	_config.save(_path)

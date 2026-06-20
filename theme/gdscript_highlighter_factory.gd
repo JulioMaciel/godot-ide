@@ -62,7 +62,7 @@ static func _color_document_symbols(highlighter: CodeHighlighter, doc_text: Stri
 	var number_color := SyntaxColors.number_color()
 	var enums := DocumentScanner.enum_values(doc_text)
 	for enum_name in enums:
-		highlighter.add_keyword_color(enum_name, SyntaxColors.user_class_color(enum_name))
+		highlighter.add_keyword_color(enum_name, SyntaxColors.enum_color(enum_name))
 		for value in enums[enum_name]:
 			highlighter.add_keyword_color(value, member_color)
 	for item in DocumentScanner.local_symbols(doc_text):

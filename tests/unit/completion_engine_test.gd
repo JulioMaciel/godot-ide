@@ -1,0 +1,53 @@
+extends "res://tests/framework/test_case.gd"
+## Covers CompletionEngine — the in-process completion orchestrator. Focused on stable,
+## ClassDB-independent behavior: type-position completion, global symbols, identifier lookup,
+## token classification, and type inference.
+
+var _engine: CompletionEngine
+
+
+func before_test() -> void:
+	_engine = CompletionEngine.new()
+
+
+func _texts(items: Array[CompletionItem]) -> PackedStringArray:
+	var names := PackedStringArray()
+	for item in items:
+		names.append(item.text)
+	return names
+
+
+func test_type_position_offers_builtin_types() -> void:
+	# Caret right after `var x: ` -> only types are valid here.
+	assert_has_all(_texts(_engine.complete("var x: ", 0, 7)), ["int", "Vector2"])
+
+
+func test_global_position_includes_local_symbols() -> void:
+	var names := _texts(_engine.complete("func helper():\n\tpass\nh", 2, 1))
+	assert_has(names, "helper")
+
+
+func test_symbol_at_returns_identifier_under_caret() -> void:
+	assert_eq(_engine.symbol_at("var health := 1", 0, 6), "health")
+
+
+func test_classify_token_numeric_vs_builtin() -> void:
+	var empty := PackedStringArray()
+	assert_eq(_engine.classify_token("int", 0, 0, empty)["category"], CompletionEngine.TokenCategory.NUMERIC_TYPE)
+	assert_eq(_engine.classify_token("Vector2", 0, 0, empty)["category"], CompletionEngine.TokenCategory.BUILTIN_TYPE)
+
+
+func test_infer_type_from_literals_and_constructors() -> void:
+	assert_eq(_engine.infer_type("", "true"), "bool")
+	assert_eq(_engine.infer_type("", "\"hi\""), "String")
+	assert_eq(_engine.infer_type("", "&\"name\""), "StringName")
+	assert_eq(_engine.infer_type("", "42"), "int")
+	assert_eq(_engine.infer_type("", "3.14"), "float")
+	assert_eq(_engine.infer_type("", "Vector2()"), "Vector2")
+	assert_eq(_engine.infer_type("", "Node2D.new()"), "Node2D")
+
+
+func test_rewrite_untyped_declaration() -> void:
+	assert_eq(_engine.rewrite_untyped_declaration("", "var x := 5"), "var x: int = 5")
+	# Already-typed declarations are not rewritten.
+	assert_eq(_engine.rewrite_untyped_declaration("", "var x: int = 5"), "")

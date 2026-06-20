@@ -5,22 +5,34 @@ class_name SyntaxColors
 
 const NUMERIC_TYPES: PackedStringArray = ["int", "float"]
 
-## Colour for a built-in type token (int, String, Array, …): per-type, then numeric category, default.
+## Colour for a built-in type token (int, String, Array, …): per-type, then numeric category (int/float
+## only), then the generic built-in-type category, default.
 static func type_color(name: String) -> Color:
 	var per_name := SyntaxColorStore.type_id(name)
 	if SyntaxColorStore.has(per_name):
 		return SyntaxColorStore.color_of(per_name)
 	if name in NUMERIC_TYPES and SyntaxColorStore.has(SyntaxColorStore.CAT_NUMERIC):
 		return SyntaxColorStore.color_of(SyntaxColorStore.CAT_NUMERIC)
+	if SyntaxColorStore.has(SyntaxColorStore.CAT_BUILTIN_TYPE):
+		return SyntaxColorStore.color_of(SyntaxColorStore.CAT_BUILTIN_TYPE)
 	return ThemeProvider.TYPE
 
-## Colour for a user class / enum / strenum holder name: per-name, then the user-class category.
+## Colour for a user class / strenum holder name: per-name, then the user-class category.
 static func user_class_color(name: String) -> Color:
 	var per_name := SyntaxColorStore.name_id(name)
 	if SyntaxColorStore.has(per_name):
 		return SyntaxColorStore.color_of(per_name)
 	if SyntaxColorStore.has(SyntaxColorStore.CAT_USER_CLASS):
 		return SyntaxColorStore.color_of(SyntaxColorStore.CAT_USER_CLASS)
+	return ThemeProvider.TYPE
+
+## Colour for an enum name: per-name, then the enum category, default.
+static func enum_color(name: String) -> Color:
+	var per_name := SyntaxColorStore.name_id(name)
+	if SyntaxColorStore.has(per_name):
+		return SyntaxColorStore.color_of(per_name)
+	if SyntaxColorStore.has(SyntaxColorStore.CAT_ENUM):
+		return SyntaxColorStore.color_of(SyntaxColorStore.CAT_ENUM)
 	return ThemeProvider.TYPE
 
 ## Colour for a trait name: per-name, then the trait category, default.

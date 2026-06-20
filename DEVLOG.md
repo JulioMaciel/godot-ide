@@ -865,3 +865,253 @@ now `extends PopupWindow` instead of `extends Window`. Verified headless: each d
 on a real `push_input(KEY_ESCAPE)`. (A contrived test stacking two of these dialogs at once showed the
 backgrounded one doesn't regain focus to receive its own Escape — not a real scenario here, since none of
 these dialogs are opened from within another, but worth knowing if a future dialog nests one inside another.)
+
+## DONE (2026-06-19) — type-hint completion after `:` (3 fixes)
+**Goal:** after `var x:` / `const x:` / param `(x:`, offer only types (Godot classes, project
+`class_name`s, current-doc enums) — never locals/keywords/strings.
+
+1. **Enum types missing.** `CompletionEngine._type_completions` now takes `text` and prepends the
+   current document's enums (`DocumentScanner.enum_values` keys) as `ENUM` items at `LOC_LOCAL`,
+   alongside the existing project classes + builtins + engine classes. Cross-class enums
+   (`var x: GE.DIRECTION`) already work via chain completion once `GE.` is typed.
+2. **Typing `:` never re-queried the engine.** `CodeEditorView._maybe_autocomplete` only triggered on
+   `.`, `=`, or word chars, so the stale name-completion popup lingered past the colon. Added
+   `_re_type_hint_colon` (matches `var/const NAME:` and `(NAME:` / `, NAME:`, but NOT `if:`/`for:`/
+   `while:`/`else:`/`match:`/`func():`/slice `[a:`) → re-request on `:`. Also added
+   `_re_var_name_typing` to suppress completion while naming a new var/const (mirrors the existing
+   func-name suppression) so the file's own symbols don't pop up mid-name.
+3. **Root cause of the "useless quoted strings": no comment delimiter on CodeEdit.** Completions
+   appeared **wrapped in quotes** (`"Attribute"`) and the popup showed string-enum const values.
+   Confirmed via headless bisection: CodeEdit's built-in `is_in_string` returned `0` (in-string) at a
+   plain `var x:` line because quotes/apostrophes **inside `#` comments** (e.g. `that's`, a `&"..."` in
+   a docstring) were parsed as real string delimiters — CodeEdit didn't know `#` starts a comment, so
+   every line below was mistaken for being inside a string, and CodeEdit auto-quotes all completion
+   options when `is_in_string >= 0`. **Fix:** `_configure` now calls `add_comment_delimiter("#", "")`
+   (guarded by `has_comment_delimiter`). With it, `is_in_string` at the `var x:` line is `-1` and options
+   render unquoted. (CodeEdit's default string delimiters `'`/`"` were already present; only the comment
+   delimiter was missing — the highlighter colours comments but does NOT feed CodeEdit's region tracking.)
+
+## DONE (2026-06-19) — diagnostics validate on "settle", not mid-typing
+**Bug:** the Problems panel populated *while typing* — e.g. `var asdas:` flashed a red
+`Expected indented block for property after ":"` parse error before the line was finished.
+**Root cause:** the compiler check (`DiagnosticsController.check` → `--check-only` subprocess) was
+fired from `EditorShell._persist`, and auto-save persists on a short debounce — so a half-typed line
+got saved and checked mid-edit. (Lint warnings were likewise debounced as-you-type.)
+**Fix (shell-side timing only; the checker/linter are unchanged):**
+- New `_unvalidated: Dictionary[String, bool]` — `_on_view_edited` just marks the path dirty (it no
+  longer lints live); `_persist` no longer checks (comment added explaining why).
+- New `_validate_doc(doc)` = persist-if-modified (so the disk-reading subprocess sees latest text) +
+  `check` + `request_lint`, clearing the dirty flag.
+- New `_on_view_line_left(view, _line)` (connected to `CodeEditorView.line_left`, which fires on caret
+  line-change AND `focus_exited`) calls `_validate_doc` when the doc is dirty. Connected **after**
+  `_auto_type.on_line_left` so validation sees the line's final (possibly auto-typed) text.
+- Explicit save (`_save_active`) and tab activation (`_on_active_changed`, unchanged) also validate.
+- `_on_document_closed` erases the dirty flag.
+`GdScriptChecker` already coalesces (one worker + one pending), so rapid line navigation can't spawn a
+backlog of subprocesses; and `_validate_doc` only runs when the doc was actually edited, so pure
+navigation doesn't re-check. Verified: headless parse check clean.
+
+## DONE (2026-06-19) — autocomplete popup colours match the editor's per-token colours
+**Issue:** the type-hint completion list rendered **every** option in the same type-blue, so the popup
+didn't match the code. The visible tell: a `var x:` list of `_WorkTool`, `StringName`, `AcceptDialog`, …
+was uniformly blue, even though in the editor the **engine ClassDB classes** (`AcceptDialog`, `AESContext`,
+…) are drawn in the default grey text — only project classes and built-in types are blue.
+**Root cause:** `CompletionItemMapper._color` keyed off `CompletionItem.Kind` and returned `ThemeProvider.TYPE`
+(blue) for **all** CLASS items, bypassing the `SyntaxColors` resolver and ignoring the fact that the editor
+highlighter colours only a *subset* of class-like tokens (the ones in its keyword lists).
+**Fix — copy the editor, don't re-derive (mapper-side only; resolver/store unchanged):** the winning
+approach is NOT to re-bucket items by Kind (that drifts from what the editor actually draws). `apply` now
+grabs the view's live `edit.syntax_highlighter as CodeHighlighter` and `_color(item, highlighter)`:
+- **If `highlighter.has_keyword_color(item.text)` → use `get_keyword_color(item.text)` verbatim.** That
+  single line covers every *named* token the editor colours — project classes, traits, strenum holders,
+  built-in types, doc enums, keywords — so the popup can't diverge from the code, and any user "Set colour"
+  override is honoured for free (the highlighter is built from `SyntaxColors`). Project classes → blue (or
+  the override); built-in types → blue.
+- Only kinds the editor colours by a GLOBAL rule rather than a per-keyword entry fall through to that global:
+  FUNCTION→`function_color`, MEMBER/VARIABLE→`member_color`, CONSTANT→`number_color`, KEYWORD→`keyword_color`.
+- Everything the editor leaves uncoloured — **engine ClassDB classes** (`Node`, `AcceptDialog`, `Area2D`, …),
+  which are in no highlighter list — falls to `ThemeProvider.FG` (default text). **This is the visible payoff:**
+  engine classes are grey in the popup just like in the code, while the user's own classes + built-ins stay
+  blue. (Earlier attempts that returned type-blue for all CLASS items looked identical to the original bug.)
+- `CompletionItem.DETAIL_TRAIT` const was still added (replacing the hardcoded `"trait"` literal in
+  `trait_controller.offer_imports`), though the keyword-colour path now handles traits directly.
+
+**Confirmed working in the real app** (after the earlier dead-ends): could not screenshot headless (no GPU
+in sandbox; DummyDisplay doesn't render popups, non-headless hangs on d3d12 — `--rendering-driver opengl3`
+boots but the main loop stalls without a composited window). Verified instead via a temporary `[color]` line
+in `_intel_debug.log` + the user's screenshots: `highlighter=present`, project classes `#56a8f5`, engine
+classes render grey. The diagnostic line was removed after confirmation.
+
+**Note:** custom colours are set via the editor **right-click → "Set colour: …"** menu (`SyntaxColorStore` →
+`settings.cfg [syntax_colors]`); there is no colour tab in `SettingsPanel`.
+
+## DONE (2026-06-19) — split enum/built-in-type colours + example-driven "Editor colours" submenu
+**Issue:** the colour system collapsed distinct token kinds. Enum names shared the **user-class** colour
+(`gdscript_highlighter_factory._color_document_symbols` coloured them via `SyntaxColors.user_class_color`),
+so an enum could never differ from a class. Non-numeric built-in types (`String`, `Vector2`, `Array`, …)
+had no group bucket — only per-name overrides. And the "Editor colours" submenu labels were abstract
+("All keywords", "All numerics") with no hint of which tokens each applies to.
+
+**Change (resolution mechanism unchanged — per-name → category → ThemeProvider default — just extended):**
+- **New categories** in `SyntaxColorStore`: `CAT_ENUM := &"cat:enum"` and
+  `CAT_BUILTIN_TYPE := &"cat:builtin_type"`.
+- **Resolvers** (`SyntaxColors`): new `enum_color(name)` (per-name → `CAT_ENUM` → `TYPE`); `type_color`
+  gains a `CAT_BUILTIN_TYPE` layer **below** `CAT_NUMERIC` (so order is per-type → numeric (int/float only)
+  → built-in-type → `TYPE`). `user_class_color` no longer documents enums (enums moved off it).
+- **Highlighter**: `gdscript_highlighter_factory` line 65 now calls `enum_color(enum_name)`; the `_TYPES`
+  loop already routes through `type_color`, so the built-in-type layer applies with no further edit.
+- **New `core/syntax_color_catalog.gd`** (`class_name SyntaxColorCatalog`) — single source of truth for the
+  bulk targets as **typed parallel arrays** (`ids()→Array[StringName]`, `labels()`/`examples()`→
+  `PackedStringArray`) + `describe(id)→"Label — examples"`. Ids built via `SyntaxColorStore` consts /
+  `type_id()` (no hardcoded `cat:`/`type:` strings). Order: Keywords, Members, Numbers, Methods, Classes,
+  Enums, Built-in types, Numerics, **int type**, **float type**, Traits, String enums.
+- **`EditorContextMenu._build_bulk_submenu`** now iterates the catalog and renders `"Label — examples"`
+  (e.g. `Keywords — if, for, var…`) instead of the old hardcoded `entries` array. Dispatch (`_on_bulk_id` →
+  `bulk_chosen` → shell `_open_color_dialog`) is unchanged and already accepts the `type:int`/`type:float`
+  ids, so int and float are now individually colourable from the menu (vs. only the lumped "Numerics").
+- **`editor_shell`**: `_append_color_actions` gives `ENUM` its missing bulk option ("Set colour: all enums"
+  / `CAT_ENUM`) and `BUILTIN_TYPE` one too ("Set colour: all built-in types" / `CAT_BUILTIN_TYPE`);
+  `NUMERIC_TYPE` stays on "all numerics". `_open_color_dialog` now prompts with a friendly
+  `_color_target_label(id)` — catalog `describe()` for bulk targets, else a prefix-stripped
+  `type 'Vector2'` / `'MyClass'` — instead of the raw `cat:keyword`/`name:…` id.
+- **Cascading reset**: the right-click "Reset colour" used to clear the per-name **and** category
+  override together (straight to default). It now steps down the cascade one level per reset — drops the
+  per-name override first (revealing the category colour, label "Reset colour"), and only once just the
+  category override remains does it clear that (label "Reset category colour" → default). The bulk
+  submenu's "Reset all custom colours" (`clear_all()`) is unchanged.
+
+**Defaults unchanged:** enums & built-in types still default to `ThemeProvider.TYPE`; nothing looks
+different until the user sets a colour — this only adds the *ability* to differentiate. (A distinct default
+enum colour would mean adding a `ThemeProvider.ENUM` const — left out intentionally.)
+
+**Validated:** headless `--editor --quit` clean on stderr (also refreshes the class cache for the new
+`SyntaxColorCatalog` `class_name`).
+
+## DONE (2026-06-19) — fix: colour-picker dialog grew past the screen, hiding Apply/Cancel
+**Issue:** opening the "Set colour" picker sometimes rendered a dialog taller than the app window — the
+`ColorPicker` filled everything and the Apply/Cancel row was pushed off the bottom edge (unreachable).
+**Root cause:** `ColorPickerDialog` (a `PopupWindow`/`Window`) had `wrap_controls = true`, which sizes the
+window to its content's *combined minimum size*. A `ColorPicker`'s min height (picker square + sliders +
+hex + the Swatches/Recent-Colors foldables) exceeds the requested `popup_centered(340×480)`, so the window
+grew taller than the app and the buttons (last in the VBox) ended up below the visible area.
+**Fix** (`ui/color_picker_dialog.gd`, presentation only):
+- `wrap_controls = false` — the window keeps the explicit size we give it instead of growing to content.
+- The `ColorPicker` now lives in a `ScrollContainer` (`SIZE_EXPAND_FILL`, horizontal scroll disabled), so
+  if the picker is taller than the dialog it **scrolls** while the buttons row stays pinned and visible.
+- `open()` clamps the popup size to the app window (`get_tree().root.size - 24`) so it can never spill past
+  the bottom edge; `min_size` lowered to 320×300 so small windows still fit.
+**Gotcha recorded** in `CLAUDE.md` (CodeEdit/UI): don't `wrap_controls` a `Window` around a `ColorPicker`
+(or any tall, variable-height control) — scroll the content and clamp the window instead.
+
+---
+
+## 2026-06-19 — Testing solution: GdUnit4 harness + pure-logic-core unit suite
+
+Plan: `~/.claude/plans/read-selection-shimmying-acorn.md`. Addresses the `TODO.md`
+"Proper testing solution" item. Before this there were **zero committed tests** — the
+"unit/integration/e2e tests" referenced throughout this log were throwaway `--script`
+files, so there was no regression net and no shared convention.
+
+**Decisions (asked the user):** framework = **GdUnit4** (over GUT / a custom runner);
+initial scope = **infra + the pure-logic core** (backfill controllers/UI later); rule
+strictness = **affected + fast suite per change, full suite before "done"**.
+
+**Install / wiring.**
+- Vendored GdUnit4 **v6.1.3** (GDScript-only, no C# net folder) into `addons/gdUnit4/`;
+  enabled via `[editor_plugins]` in `project.godot`. Requires Godot 4.5+ (we run 4.6.1).
+  `plugin.gd` registers **no autoloads** (docks/context menus only) and self-skips when
+  headless / `-a` is present, so CLI runs need nothing extra.
+- `.gitignore`: added `/reports/` (GdUnit4's generated HTML/XML report dir).
+- Ran `--editor --quit` once to register `GdUnitTestSuite` + the new `*_test.gd` in the
+  global script class cache for headless discovery.
+
+**Runner (`tests/run_tests.ps1`).** Two GdUnit4-on-Godot-4.6 gotchas hit and worked
+around:
+1. Bundled `runtest.cmd` passes `--remote-debug tcp://127.0.0.1:0`; Godot 4.6 **rejects
+   port 0** ("must be between 1 and 65535"). The flag exists to stop the interactive
+   `debug>` prompt from hanging on a parse error. Fix: invoke `GdUnitCmdTool.gd`
+   directly with a valid but **closed** port (`tcp://127.0.0.1:6007` → refused → same
+   no-hang effect).
+2. GdUnit4 v6 **refuses headless by default** (exit 103, "Headless mode is not
+   supported"). Our suites use no UI `InputEvent`s, so we pass `--ignoreHeadlessMode`.
+   The wrapper sets `GODOT_BIN`, forces `--headless`, returns GdUnit4's exit codes
+   (0 pass / 100 fail / 101 warn).
+
+**Convention (unified, documented in `CLAUDE.md`).** `tests/unit/<source>_test.gd`
+`extends GdUnitTestSuite`; `test_<behavior>()` methods; fluent asserts
+(`assert_str/int/bool/array/dict/that`); pass `assert_array(x, false)` to skip strict
+array-type checks when comparing a `Packed*`/typed array to a literal; disk-touching
+tests inject a temp path and clean up in `after_test()`. `tests/e2e/` reserved.
+
+**Coverage delivered — 14 suites, 60 test cases, all green.** Pure-logic core only:
+- `intel/`: `completion_engine` (type-position/global completion, `symbol_at`,
+  `classify_token`, `infer_type`, `rewrite_untyped_declaration` — chose ClassDB-member-
+  independent assertions for stability), `document_scanner`, `trait_block_parser`,
+  `string_enum_expander`, `completion_item`.
+- `features/`: `gd_linter` (one input per rule), `spacing_formatter`, `text_search`,
+  `diagnostic_parser`, `trait_sync`, `trait_mirror`, `match_fill`.
+- `core/`: `session_store`.
+- plus `smoke_test` (harness self-check).
+
+**One production tweak:** `SessionStore._init(p_path := _PATH)` — an optional injected
+path (member `_path` replaces the hardcoded const at the two ConfigFile call sites) so
+tests round-trip via `user://gdunit_session_test.cfg` instead of clobbering the real
+`user://session.cfg`. Backward-compatible (sole caller `editor_shell.gd:57` uses no
+args); matches the project's existing DI-for-testability pattern.
+
+**Deliberately deferred (backfill):** `CompletionItemMapper` (needs a live `CodeEdit`),
+`EditorGroupTree` (Node pulling the `EditorGroup` UI scene), `TypeResolver`/project-index
+classes, and all Node-controller + UI/CodeEdit `scene_runner` e2e — these are the path
+to the user's "all features covered" goal, added incrementally under the new rule.
+
+**The rule** is now in `CLAUDE.md` (Testing section + a standing decision): after any
+change run the fast unit suite + affected tests, and the full suite before declaring a
+feature done.
+
+---
+
+## 2026-06-19 (later) — Replaced GdUnit4 with an in-repo runner (supersedes above)
+
+After living with GdUnit4 for the work above, dropped it for a hand-rolled runner. The
+honest assessment: our suite is 100% pure in/out logic and used **none** of GdUnit4's
+real value (scene_runner, mocking, doubling); against that we paid a large vendored
+addon (counter to the no-deps ethos) and three Godot-4.6 fights (port-0 in `runtest.cmd`,
+the headless guard needing `--ignoreHeadlessMode`, and a missing class cache → hard
+exit-1 discovery failure). For a pure-logic suite a ~2-file runner is the better fit;
+GdUnit4 only re-earns its place if the UI/e2e backfill outgrows a hand-rolled harness.
+
+**New harness (`tests/framework/`, ~2 files, zero deps):**
+- `test_case.gd` — base (`extends RefCounted`, **no class_name**). Flat asserts that
+  record into `_failures` instead of aborting (GDScript has no try/catch):
+  `assert_eq/ne` (deep-compares arrays — normalizes `Packed*`/typed arrays to a plain
+  Array so they equal a literal), `assert_true/false`, `assert_lt/gt`,
+  `assert_null/not_null`, `assert_contains`, `assert_has/has_all`, `assert_size`,
+  `assert_empty/not_empty`. Lifecycle: `before/after/before_test/after_test`.
+- `test_runner.gd` (`extends Node`) — recursively discovers `tests/**/*_test.gd`
+  (skips `framework/`), `load()`s each, identifies suites via
+  `is_instance_of(suite, preload(test_case))`, runs `test_*` methods (via
+  `get_method_list()`), prints `PASS/FAIL` + a summary, `get_tree().quit(0|1)`. A filter
+  substring comes from `OS.get_cmdline_user_args()`.
+- `test_main.tscn` — trivial scene whose root runs `test_runner.gd`.
+
+**Design choices that fix the GdUnit4 pain:**
+- **Scene run, not `-s`** (`--headless --path . res://tests/test_main.tscn`): the project
+  main loop initializes, so the `Settings` autoload is live (future controller/UI tests
+  need it). `run_tests.ps1` rewritten accordingly; exit 0 pass / 1 fail; optional filter
+  forwarded after `--`.
+- **Extend-by-path + no class_name anywhere in the framework** → the runner itself needs
+  no editor pass / global class cache (the exact thing that hard-failed GdUnit4 cold).
+  Caveat: a test referencing a project `class_name` still needs the cache, like the app.
+- Dynamic suite calls are unsafe-access by nature (reflection) — `@warning_ignore`d on the
+  one runner function. Generic assert params are intentionally untyped (the one accepted
+  exception to the no-Variant rule — every assert lib is generic).
+
+**Migration:** all 14 suites (60 cases) ported — only the `extends` line + fluent→flat
+assert calls changed; `before_test()`/`after_test()` overrides kept verbatim. Removed
+`addons/gdUnit4/` (and the now-empty `addons/`), the `[editor_plugins]` line in
+`project.godot`, the `reports/` dir, and the `/reports/` gitignore entry. SessionStore's
+injected-path tweak stays (still the right call for temp-file testing).
+
+**Verified:** full suite **60/60 green, exit 0**; `--editor --quit` clean on stderr after
+removal; break-one → exit 1; cold-cache behavior understood (runner runs and reports;
+project-class-referencing suites need the cache, same as the app).

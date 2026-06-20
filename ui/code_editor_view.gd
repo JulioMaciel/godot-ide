@@ -32,6 +32,12 @@ const _DIAG_GUTTER := 0
 const _DIGITS := "1234567890"
 const _SYMBOLS := "!@#$%^&*()"
 
+# Naming a new variable/const (`var dj`, `const X`) — inventing a name, not picking a
+# symbol, so suppress completion (mirrors the func-name suppression below).
+static var _re_var_name_typing := RegEx.create_from_string("^\\s*(?:var|const)\\s+\\w*$")
+# Caret right after the `:` of a type hint — declaration (`var x:` / `const x:`) or a
+# parameter/lambda (`(x:` / `, y:`). Only types are valid here, so (re)trigger completion.
+static var _re_type_hint_colon := RegEx.create_from_string("(?:(?:var|const)\\s+\\w+|[(,]\\s*\\w+)\\s*:$")
 # Function-declaration contexts: name being typed (suppress completion), a complete
 # name (space -> `()`), and a parameter name being typed before any `:`.
 static var _re_func_name_typing := RegEx.create_from_string("^\\s*func\\s+\\w*$")
@@ -74,6 +80,13 @@ func _configure(highlighter: CodeHighlighter, tab_size: int) -> void:
 	auto_brace_completion_enabled = true
 	code_completion_enabled = true
 	context_menu_enabled = false  # replaced by our context-aware menu (RMB → context_menu_requested)
+	# Teach CodeEdit that `#` starts a line comment. Without this its built-in string-region
+	# tracking (is_in_string) parses quotes/apostrophes INSIDE comments — e.g. "that's" or a
+	# `&"..."` in a docstring — as real string delimiters, so every line below is mistaken for
+	# being inside a string. CodeEdit then wraps ALL completion options in quotes (types shown
+	# as "Attribute"). Registering the comment delimiter makes it skip comment content.
+	if not has_comment_delimiter("#"):
+		add_comment_delimiter("#", "")
 	# Chars that open an empty-word popup (CodeEdit only shows an empty-word popup
 	# when the char before the caret is one of these): member `.`, type hint `:`,
 	# assignment `=`, call `(`.
@@ -657,13 +670,19 @@ func _maybe_autocomplete() -> void:
 	if _traits_enabled() and TraitMirror.is_import_line(line_text):
 		trait_import_requested.emit(self)
 		return
-	# Naming a new function or parameter — the user is inventing a name, not picking
-	# an existing symbol, so don't suggest anything.
+	# Naming a new variable, function, or parameter — the user is inventing a name, not
+	# picking an existing symbol, so don't suggest anything.
 	var prefix := line_text.substr(0, column)
-	if _re_func_name_typing.search(prefix) != null or _re_func_param_name.search(prefix) != null:
+	if _re_var_name_typing.search(prefix) != null \
+			or _re_func_name_typing.search(prefix) != null \
+			or _re_func_param_name.search(prefix) != null:
 		return
 	var ch := line_text.substr(column - 1, 1)
 	if ch == "." or ch == "=" or _is_word_char(ch):
+		request_code_completion(true)
+	elif ch == ":" and _re_type_hint_colon.search(prefix) != null:
+		# Just typed the `:` of a type hint — re-query so only types are offered (and any
+		# stale name-completion popup is replaced).
 		request_code_completion(true)
 
 func _is_word_char(ch: String) -> bool:

@@ -9,8 +9,11 @@ var _picker: ColorPicker
 var _prompt: Label
 
 func _ready() -> void:
-	min_size = Vector2i(320, 440)
-	wrap_controls = true
+	# wrap_controls would size the window to the ColorPicker's (large) minimum height, stretching the
+	# dialog past the app's bottom edge and hiding the Apply/Cancel row. Keep an explicit, clamped size
+	# instead (see open()) and let the picker scroll within it.
+	min_size = Vector2i(320, 300)
+	wrap_controls = false
 	visible = false
 	close_requested.connect(hide)
 
@@ -35,10 +38,18 @@ func _ready() -> void:
 	_prompt.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(_prompt)
 
+	# The picker can be taller than the dialog; a ScrollContainer caps it — the picker scrolls inside
+	# the dialog while the buttons row below stays pinned and visible.
+	var scroll := ScrollContainer.new()
+	scroll.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	scroll.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.horizontal_scroll_mode = ScrollContainer.SCROLL_MODE_DISABLED
+	box.add_child(scroll)
+
 	_picker = ColorPicker.new()
 	_picker.edit_alpha = false
-	_picker.size_flags_vertical = Control.SIZE_EXPAND_FILL
-	box.add_child(_picker)
+	_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	scroll.add_child(_picker)
 
 	var buttons := HBoxContainer.new()
 	buttons.alignment = BoxContainer.ALIGNMENT_END
@@ -57,7 +68,12 @@ func open(title_text: String, prompt_text: String, initial: Color) -> void:
 	title = title_text
 	_prompt.text = prompt_text
 	_picker.color = initial
-	popup_centered(Vector2i(340, 480))
+	# Clamp to the app window so the dialog (and its Apply/Cancel row) can never spill past the bottom edge.
+	var bounds := get_tree().root.size
+	var desired := Vector2i(340, 540)
+	desired.x = clampi(desired.x, min_size.x, maxi(min_size.x, bounds.x - 24))
+	desired.y = clampi(desired.y, min_size.y, maxi(min_size.y, bounds.y - 24))
+	popup_centered(desired)
 
 func _apply() -> void:
 	var color := _picker.color

@@ -7,6 +7,10 @@ extends RefCounted
 
 enum Kind { KEYWORD, CLASS, FUNCTION, MEMBER, VARIABLE, CONSTANT, ENUM, SIGNAL, PLAIN }
 
+# `detail` discriminator: a CLASS-kind item that is actually a trait (so the mapper
+# can colour it via the trait palette instead of the generic user-class one).
+const DETAIL_TRAIT := "trait"
+
 # Mirror CodeEdit.CodeCompletionLocation (lower sorts first).
 const LOC_LOCAL := 0          # current document
 const LOC_USER := 512         # other user/project code

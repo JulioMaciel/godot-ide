@@ -3,9 +3,10 @@ class_name CompletionItemMapper
 ## Single place that knows the CompletionItem.Kind -> CodeEdit.CodeCompletionKind map.
 
 static func apply(edit: CodeEdit, items: Array[CompletionItem]) -> void:
+	var highlighter := edit.syntax_highlighter as CodeHighlighter
 	for item in items:
 		var kind := _code_kind(item.kind)
-		edit.add_code_completion_option(kind, item.text, item.inserted_text(), _color(item.kind), null, null, item.location)
+		edit.add_code_completion_option(kind, item.text, item.inserted_text(), _color(item, highlighter), null, null, item.location)
 
 static func _code_kind(kind: int) -> int:
 	match kind:
@@ -24,17 +25,25 @@ static func _code_kind(kind: int) -> int:
 		_:
 			return CodeEdit.KIND_PLAIN_TEXT
 
-static func _color(kind: int) -> Color:
-	match kind:
+## Colours each option to MATCH the editor exactly. The authoritative source is the SAME live
+## `CodeHighlighter` the editor uses: if it assigns this exact token a keyword colour — every named
+## type, i.e. project classes, traits, strenum holders, built-in types, doc enums, language keywords
+## — we copy that colour verbatim, so the popup can never drift from the code (and any user "Set
+## colour" override is reflected for free, since the highlighter is built from SyntaxColors).
+## Only kinds the highlighter colours by GLOBAL rule rather than per-keyword (methods, fields, locals)
+## fall through to the matching global colour; anything the editor leaves uncoloured (engine ClassDB
+## classes like `Node`/`AcceptDialog`) gets the editor's default text colour, exactly as in the code.
+static func _color(item: CompletionItem, highlighter: CodeHighlighter) -> Color:
+	if highlighter != null and highlighter.has_keyword_color(item.text):
+		return highlighter.get_keyword_color(item.text)
+	match item.kind:
 		CompletionItem.Kind.FUNCTION:
-			return ThemeProvider.FUNCTION
-		CompletionItem.Kind.CLASS, CompletionItem.Kind.ENUM:
-			return ThemeProvider.TYPE
-		CompletionItem.Kind.CONSTANT:
-			return ThemeProvider.NUMBER
+			return SyntaxColors.function_color()      # CodeHighlighter.function_color
 		CompletionItem.Kind.MEMBER, CompletionItem.Kind.VARIABLE:
-			return ThemeProvider.MEMBER
+			return SyntaxColors.member_color()        # CodeHighlighter.member_variable_color
+		CompletionItem.Kind.CONSTANT:
+			return SyntaxColors.number_color()        # consts share the number colour
 		CompletionItem.Kind.KEYWORD:
-			return ThemeProvider.KEYWORD
+			return SyntaxColors.keyword_color()
 		_:
-			return ThemeProvider.FG
+			return ThemeProvider.FG                   # engine class / uncoloured token = default text

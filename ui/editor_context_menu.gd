@@ -41,20 +41,13 @@ func _on_id_pressed(id: int) -> void:
 func _build_bulk_submenu() -> void:
 	_bulk = PopupMenu.new()
 	_bulk.name = _SUBMENU
-	var entries := [
-		["All keywords", SyntaxColorStore.CAT_KEYWORD],
-		["All members", SyntaxColorStore.CAT_MEMBER],
-		["All numbers", SyntaxColorStore.CAT_NUMBER],
-		["All methods", SyntaxColorStore.CAT_FUNCTION],
-		["All user classes", SyntaxColorStore.CAT_USER_CLASS],
-		["All numerics", SyntaxColorStore.CAT_NUMERIC],
-		["All traits", SyntaxColorStore.CAT_TRAIT],
-		["All string enums", SyntaxColorStore.CAT_STRENUM],
-	]
-	for i in entries.size():
-		var entry: Array = entries[i]
-		_bulk.add_item(entry[0], i)
-		_bulk_ids.append(entry[1] as StringName)
+	# Labels show example tokens ("Keywords — if, for, var…") so the bucket is self-describing.
+	var ids := SyntaxColorCatalog.ids()
+	var labels := SyntaxColorCatalog.labels()
+	var examples := SyntaxColorCatalog.examples()
+	for i in ids.size():
+		_bulk.add_item(labels[i] + " — " + examples[i], i)
+		_bulk_ids.append(ids[i])
 	_bulk.add_separator()
 	_bulk.add_item("Reset all custom colours", _RESET_ALL)
 	_bulk.id_pressed.connect(_on_bulk_id)

@@ -57,6 +57,9 @@ var _rename_project: bool = false
 var _session := SessionStore.new()
 var _carets: Dictionary[String, Vector2i] = {}
 var _restoring: bool = false
+# Paths with edits not yet validated. Diagnostics run when the user settles (leaves the line
+# or the view blurs) — never mid-typing — so this marks which docs need a pass at that point.
+var _unvalidated: Dictionary[String, bool] = {}
 
 func _ready() -> void:
 	DebugLog.set_enabled(Settings.get_bool(SettingsKeys.SECTION_DEBUG, SettingsKeys.LOG_ENABLED, true))
@@ -490,6 +493,7 @@ func _on_document_closed(path: String, group: EditorGroup) -> void:
 	if path == group.preview_path:
 		group.preview_path = ""
 	_carets.erase(path)
+	_unvalidated.erase(path)
 	if _diagnostics != null:
 		_diagnostics.clear_file(path)
 		_problems_panel.show_diagnostics(_diagnostics.all_diagnostics())
@@ -531,6 +535,8 @@ func _create_view(doc: EditorDocument, group: EditorGroup) -> CodeEditorView:
 	view.caret_moved.connect(_on_view_caret_moved)
 	view.completion_requested.connect(_completion.on_completion_requested.bind(view))
 	view.line_left.connect(_auto_type.on_line_left)
+	# Validate AFTER auto-type so the diagnostics pass sees the line's final (possibly auto-typed) text.
+	view.line_left.connect(_on_view_line_left)
 	view.text_edited.connect(_auto_save.request)
 	view.text_edited.connect(_auto_format.request)
 	view.trait_import_requested.connect(_trait.offer_imports)
@@ -553,8 +559,27 @@ func _on_view_caret_moved(doc: EditorDocument, line: int, column: int) -> void:
 func _on_view_edited(doc: EditorDocument) -> void:
 	if doc.path == _active_group.preview_path:
 		_active_group.preview_path = ""  # editing a preview tab promotes it to a permanent tab
-	if _diagnostics != null:
-		_diagnostics.request_lint(doc.path, doc.text)  # live yellow warnings (debounced)
+	# Defer all validation to when the user settles on the line (see `_on_view_line_left`), so the
+	# Problems panel doesn't churn over half-typed code.
+	_unvalidated[doc.path] = true
+
+## Validation runs when the caret leaves the edited line or the view loses focus (both raise
+## `line_left`) — never while typing. No-op until the doc actually has pending edits.
+func _on_view_line_left(view: CodeEditorView, _line_index: int) -> void:
+	if view.document == null or not _unvalidated.get(view.document.path, false):
+		return
+	_validate_doc(view.document)
+
+## Saves the settled doc (so the subprocess compiler check reads the latest text), then runs the
+## compiler check + in-process lint and clears its pending-edit flag.
+func _validate_doc(doc: EditorDocument) -> void:
+	if _diagnostics == null:
+		return
+	_unvalidated.erase(doc.path)
+	if doc.is_modified:
+		_persist(doc)
+	_diagnostics.check(doc.path)
+	_diagnostics.request_lint(doc.path, doc.text)
 
 # --- Commands ---------------------------------------------------------------
 
@@ -790,13 +815,13 @@ func _convert_string_type(line: int, new_text: String) -> void:
 func _append_color_actions(labels: Array[String], actions: Array[Callable], name: String, category: int) -> void:
 	match category:
 		CompletionEngine.TokenCategory.BUILTIN_TYPE:
-			_color_entries(labels, actions, "Set colour: type '%s'" % name, SyntaxColorStore.type_id(name), "", &"")
+			_color_entries(labels, actions, "Set colour: type '%s'" % name, SyntaxColorStore.type_id(name), "Set colour: all built-in types", SyntaxColorStore.CAT_BUILTIN_TYPE)
 		CompletionEngine.TokenCategory.NUMERIC_TYPE:
 			_color_entries(labels, actions, "Set colour: type '%s'" % name, SyntaxColorStore.type_id(name), "Set colour: all numerics", SyntaxColorStore.CAT_NUMERIC)
 		CompletionEngine.TokenCategory.USER_CLASS:
 			_color_entries(labels, actions, "Set colour: class '%s'" % name, SyntaxColorStore.name_id(name), "Set colour: all user classes", SyntaxColorStore.CAT_USER_CLASS)
 		CompletionEngine.TokenCategory.ENUM:
-			_color_entries(labels, actions, "Set colour: enum '%s'" % name, SyntaxColorStore.name_id(name), "", &"")
+			_color_entries(labels, actions, "Set colour: enum '%s'" % name, SyntaxColorStore.name_id(name), "Set colour: all enums", SyntaxColorStore.CAT_ENUM)
 		CompletionEngine.TokenCategory.TRAIT:
 			_color_entries(labels, actions, "Set colour: trait '%s'" % name, SyntaxColorStore.name_id(name), "Set colour: all traits", SyntaxColorStore.CAT_TRAIT)
 
@@ -808,14 +833,34 @@ func _color_entries(labels: Array[String], actions: Array[Callable], specific_la
 	if not category_label.is_empty():
 		labels.append(category_label)
 		actions.append(_open_color_dialog.bind(category_id))
-	if SyntaxColorStore.has(specific_id) or (not category_id.is_empty() and SyntaxColorStore.has(category_id)):
-		labels.append("Reset colour")
+	# Reset steps down the cascade one level: while the per-name override is set it's dropped first
+	# (revealing the category colour); once only the category override remains, that's what resets.
+	var reset_label := ""
+	if SyntaxColorStore.has(specific_id):
+		reset_label = "Reset colour"
+	elif not category_id.is_empty() and SyntaxColorStore.has(category_id):
+		reset_label = "Reset category colour"
+	if not reset_label.is_empty():
+		labels.append(reset_label)
 		actions.append(_reset_colors.bind(specific_id, category_id))
 
 func _open_color_dialog(target_id: StringName) -> void:
 	_pending_color_id = target_id
 	var initial := SyntaxColorStore.color_of(target_id) if SyntaxColorStore.has(target_id) else ThemeProvider.TYPE
-	_color_dialog.open("Syntax Colour", "Colour for '%s':" % target_id, initial)
+	_color_dialog.open("Syntax Colour", "Colour for %s:" % _color_target_label(target_id), initial)
+
+## Human-readable description of a colour target for the picker prompt: a catalog target shows
+## "Label — examples"; a per-type/per-name id shows the stripped token (e.g. type 'Vector2', 'MyClass').
+func _color_target_label(id: StringName) -> String:
+	var described := SyntaxColorCatalog.describe(id)
+	if not described.is_empty():
+		return described
+	var text := String(id)
+	if text.begins_with(SyntaxColorStore.PREFIX_TYPE):
+		return "type '%s'" % text.trim_prefix(SyntaxColorStore.PREFIX_TYPE)
+	if text.begins_with(SyntaxColorStore.PREFIX_NAME):
+		return "'%s'" % text.trim_prefix(SyntaxColorStore.PREFIX_NAME)
+	return "'%s'" % text
 
 func _on_color_picked(color: Color) -> void:
 	if _pending_color_id.is_empty():
@@ -824,8 +869,11 @@ func _on_color_picked(color: Color) -> void:
 	_rebuild_highlighters()
 
 func _reset_colors(specific_id: StringName, category_id: StringName) -> void:
-	SyntaxColorStore.clear(specific_id)
-	if not category_id.is_empty():
+	# Step down the resolution cascade one level per reset: clear the most-specific override that's set,
+	# revealing the next colour (per-name → category → ThemeProvider default).
+	if SyntaxColorStore.has(specific_id):
+		SyntaxColorStore.clear(specific_id)
+	elif not category_id.is_empty() and SyntaxColorStore.has(category_id):
 		SyntaxColorStore.clear(category_id)
 	_rebuild_highlighters()
 
@@ -899,7 +947,8 @@ func _open_path(path: String) -> void:
 
 func _save_active() -> void:
 	if _active_group.active_view != null and _active_group.active_view.document != null:
-		_persist(_active_group.active_view.document)
+		# An explicit save is a deliberate "I'm done" — validate immediately.
+		_validate_doc(_active_group.active_view.document)
 
 func _autosave_modified() -> void:
 	var count := 0
@@ -926,9 +975,10 @@ func _persist(doc: EditorDocument) -> void:
 	# Re-sync trait mirrors project-wide when a trait-definition file changes.
 	if _trait != null:
 		_trait.on_file_saved(doc.path, doc.text)
-	# Re-check the just-saved (now on-disk) file for compile errors.
-	if _diagnostics != null:
-		_diagnostics.check(doc.path)
+	# NOTE: compiler diagnostics are intentionally NOT run here — auto-save persists mid-typing and
+	# we don't want the Problems panel churning over half-typed lines. Validation is driven by the
+	# user settling on a line / blurring the view (see `_validate_doc` / `_on_view_line_left`) and by
+	# explicit save / tab activation.
 
 func _restore_last_project() -> void:
 	# Always open the default project on startup (per project decision).

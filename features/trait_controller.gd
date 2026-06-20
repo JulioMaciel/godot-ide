@@ -38,7 +38,7 @@ func offer_imports(view: CodeEditorView) -> void:
 	var items: Array[CompletionItem] = []
 	for name in _index.names():
 		if partial.is_empty() or name.to_lower().begins_with(partial):
-			items.append(CompletionItem.new(name, CompletionItem.Kind.CLASS, "trait", "", CompletionItem.LOC_USER))
+			items.append(CompletionItem.new(name, CompletionItem.Kind.CLASS, CompletionItem.DETAIL_TRAIT, "", CompletionItem.LOC_USER))
 	if items.is_empty():
 		view.cancel_code_completion()
 		return
