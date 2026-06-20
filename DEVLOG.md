@@ -1379,3 +1379,30 @@ Added deliberate "feature vs feature" tests (beyond the existing pipeline/merge 
 - **`editor_interaction`** — typing-assist vs autocomplete: a *structural* fix (`v`→`var `) **suppresses**
   the completion request for that keystroke, while a plain word char (`a`) **requests** completion.
   (Covers the `_apply_typing_fixes` returns-true → skip `_maybe_autocomplete` branch via the live view.)
+---
+
+## 2026-06-20 — Windows EXE build workflow (AI-driven revision testing)
+
+Since the project is AI-agent driven, the user rarely opens the Godot editor and prefers to
+revision-test against a built Windows executable rather than playing the scene each time. Added a
+one-command export path:
+
+- **`export_presets.cfg`** — a single `Windows Desktop` preset, `x86_64`, **PCK embedded**
+  (`binary_format/embed_pck=true`) so the output is a single self-contained `build/godot-ide.exe`.
+  `exclude_filter="tests/*, *.md, _intel_debug.log"` keeps test/doc files out of the shipped build.
+  `script_export_mode=2` (compiled-bytecode where applicable). Console wrapper left on (default).
+- **`build_exe.ps1`** — root build script mirroring `tests/run_tests.ps1` conventions (`GODOT_BIN`
+  override, default exe path). `--export-release` by default, `-Debug` switch for a console build.
+  Ensures `build/`, runs the export, reports size, propagates the exit code (0 ok / 1 fail).
+- **`.gitignore`** — added `/build/` (EXE artifacts are not source). `export_presets.cfg` IS
+  committed (it's config).
+
+**One-time prerequisite:** the `4.6.1.stable` export templates must be installed at
+`%APPDATA%\Godot\export_templates\4.6.1.stable\` (Godot → Editor → Manage Export Templates →
+Download and Install). Without them the export fails with an explicit "No export template found"
+error naming the exact expected path. Verified the preset is otherwise valid — Godot parsed it and
+reached the export step before failing solely on the missing templates.
+
+**Token cost note (the user's actual question):** adding an export step per change is negligible in
+tokens — it's one shell command whose output is a handful of progress lines; cost does not scale
+with project disk size or EXE size. The real cost is wall-clock (seconds) and disk.

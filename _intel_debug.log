@@ -1,7 +1,1 @@
-[auto-type] var x: int = 5
-[trigger] x.gd line=2 col=2
-[req] line=2 col=2 items=1206 sample=[helper, init_ref, reference, unreference, get_reference_count, free, get_class, is_class]
-[trigger] x.gd line=0 col=10
-[req] line=0 col=10 items=1077 sample=[int, float, bool, String, StringName, NodePath, Variant, Vector2]
-[trigger] x.gd line=0 col=1
-[trait] synced mirrors in 1 file(s)
+[reset] 2026-06-20T11:25:57

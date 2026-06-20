@@ -119,6 +119,33 @@ The parse check is necessary but **not sufficient** — pair it with the test su
 
 ---
 
+# Build the Windows EXE after changes — RULE: always, as the final step
+
+This project is AI-driven; the user rarely opens the Godot editor and revision-tests
+against the built executable. **ALWAYS rebuild the EXE as the last step of any change
+that touches app code/scenes/resources, so the user can just reopen the app** and see
+the latest result — they should never have to build it themselves or open Godot.
+
+```powershell
+build_exe.ps1            # release -> build\godot-ide.exe (single file, PCK embedded)
+build_exe.ps1 -Debug     # debug build (keeps console/stderr)
+```
+
+Order of operations for every change: **parse check → tests → build EXE.** Only build
+once parse + tests are green; if either failed, fix first — don't ship a broken build,
+and tell the user it wasn't built. Conversely, don't *skip* the build when they're
+green. Skip the build entirely only for changes that can't affect the running app
+(e.g. edits to `*.md`, `tests/`, or this file). Report the build result (path + size)
+so the user knows a fresh EXE is waiting.
+
+Config lives in `export_presets.cfg` (committed). Output `build/` is git-ignored. The
+build adds negligible tokens (one command, a few output lines). **One-time prereq**
+(already satisfied): the `4.6.1.stable` export templates at
+`%APPDATA%\Godot\export_templates\4.6.1.stable\` (Godot → Editor → Manage Export
+Templates) — otherwise export fails with an explicit "No export template found" error.
+
+---
+
 # Testing (in-repo runner) — RULE: run after every change
 
 **Framework: our own** ~2-file runner under `tests/framework/` (no third-party
