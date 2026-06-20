@@ -1234,6 +1234,21 @@ func _start_session_autosave() -> void:
 
 # --- Shortcuts --------------------------------------------------------------
 
+## Mouse-button shortcuts (Mouse 4/5) never reach _shortcut_input — Godot only routes
+## InputEventKey/InputEventShortcut there. _input fires before GUI dispatch too, so a bound mouse
+## button still takes priority over whatever's focused, mirroring _shortcut_input's role for keys.
+func _input(event: InputEvent) -> void:
+	if not (event is InputEventMouseButton):
+		return
+	var mouse := event as InputEventMouseButton
+	if not mouse.pressed:
+		return
+	var action := _shortcuts.match_action(mouse)
+	if action == &"":
+		return
+	_dispatch_shortcut(action)
+	get_viewport().set_input_as_handled()
+
 func _shortcut_input(event: InputEvent) -> void:
 	if not (event is InputEventKey):
 		return

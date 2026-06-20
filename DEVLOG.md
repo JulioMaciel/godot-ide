@@ -1854,3 +1854,52 @@ New suites `tests/unit/focus_point_test.gd` (field holding) and `tests/unit/navi
 (8 cases: empty-stack null returns, mark→back round-trip, back→forward round-trip, mark clearing
 pending forward history, LIFO pop order, and the 100-entry cap evicting the oldest). Full suite
 (328 cases) green; parse clean; EXE rebuilt.
+
+## 2026-06-20 — Fix: shortcut customization panel couldn't capture mouse buttons (Mouse 4/5)
+
+The user wanted to rebind Navigate Back/Forward to the side mouse buttons (Mouse 4/5 — the
+physical "Back"/"Forward" buttons most mice expose), but the Settings panel's capture box never
+detected the press. Root cause: `ShortcutCaptureButton._gui_input` early-returned for anything that
+wasn't `InputEventKey` — mouse buttons were never even looked at. More fundamentally, the whole
+binding model (`ShortcutRegistry._bindings: Dictionary[StringName, int]`) only ever stored Godot's
+packed keycode-with-modifiers int; there was no representation for "this action is bound to a mouse
+button" at all.
+
+**New `core/shortcut_binding.gd` (`ShortcutBinding`, static-only, SRP-isolated from the stateful
+`ShortcutRegistry`)** packs *either* binding kind into the same int field: a keyboard combo is
+stored as-is (Godot's packed keycode-with-modifiers, topping out around bit 30 for the modifier
+mask), and a mouse button is stored as `(1 << 32) | button_index` — a flag bit far above the
+keycode space, so the two kinds can never collide (`test_mouse_flag_does_not_collide_with_keycode_
+space` checks the worst case: every modifier bit set). Deliberately only `MOUSE_BUTTON_XBUTTON1`/
+`XBUTTON2` (Mouse 4/5) are bindable (`BINDABLE_MOUSE_BUTTONS`) — Left/Right/Middle/wheel already
+drive core editing (click-to-place-caret, context menus, scroll), and letting a global shortcut
+hijack one of those would break ordinary mouse use everywhere. `pack_event(event)` mirrors the
+original key-only `match_action`'s semantics exactly for keys (no pressed/echo filtering — that's
+still the caller's job, e.g. `EditorShell._shortcut_input` already filters before matching) but
+*does* require `pressed` for mouse buttons (so a click-release pair doesn't fire twice). `label()`
+renders a mouse binding as "Mouse Back Button"/"Mouse Forward Button" instead of feeding a flagged
+int to `OS.get_keycode_string` (which only understands real keycodes).
+
+**`ShortcutRegistry.match_action`/`display_of`** now delegate to `ShortcutBinding` and take a plain
+`InputEvent` (was `InputEventKey`) so a mouse-button event can be matched too; `rebind`/`binding_of`
+were already opaque-int and needed no change. `Settings.set_int`/`get_int` round-trip the larger
+(>2^32) mouse-flagged values fine — `ConfigFile` stores full 64-bit ints, no truncation.
+
+**`ShortcutCaptureButton`** now branches on event type: `InputEventKey` goes through the existing
+modifier-required capture logic unchanged; `InputEventMouseButton` accepts a press of a bindable
+button (Mouse 4/5 only) and emits the same `captured(packed: int)` signal — so `SettingsPanel`
+needed **zero** changes; it was already binding-kind-agnostic.
+
+**`EditorShell` runtime dispatch.** Mouse-button presses never reach `_shortcut_input` — Godot only
+ever routes `InputEventKey`/`InputEventShortcut` there, by design. Added `_input(event)` (which
+*does* see every event type and fires before GUI dispatch, mirroring `_shortcut_input`'s priority
+over the focused CodeEdit) to catch a bound mouse button and dispatch it exactly like a keyboard
+shortcut, including `set_input_as_handled()` so it doesn't fall through to anything else.
+
+New suites: `tests/unit/shortcut_binding_test.gd` (10 cases covering pack/unpack/label for both
+binding kinds and the no-collision guarantee), `tests/unit/shortcut_capture_button_test.gd` (7
+cases — the regression test is `test_mouse_back_button_is_captured_while_armed`, which fails
+against the old code), plus 2 new cases in `shortcut_registry_test.gd` for mouse-bound rebind +
+match + display. Full suite (347 cases) green; parse clean; EXE rebuilt. No default bindings
+changed — this only makes the capture box (and the underlying match/display plumbing) recognize
+Mouse 4/5; the user still rebinds Navigate Back/Forward to them manually via Settings.

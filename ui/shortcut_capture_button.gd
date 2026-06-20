@@ -1,8 +1,9 @@
 class_name ShortcutCaptureButton
 extends Button
-## A button that captures a keyboard combo. Click to arm ("Press a shortcut…"); the next
-## key combo carrying a Ctrl/Alt/Meta modifier is emitted as a packed keycode. Escape
-## cancels. Knows nothing about which action it binds — the panel wires that up.
+## A button that captures a keyboard combo or a side mouse button (Mouse 4/5 — see
+## ShortcutBinding.BINDABLE_MOUSE_BUTTONS). Click to arm ("Press a shortcut…"); the next qualifying
+## key combo or mouse-button press is emitted as a packed binding. Escape cancels. Knows nothing
+## about which action it binds — the panel wires that up.
 
 signal captured(packed: int)
 
@@ -29,9 +30,14 @@ func _arm() -> void:
 	grab_focus()
 
 func _gui_input(event: InputEvent) -> void:
-	if not _armed or not (event is InputEventKey):
+	if not _armed:
 		return
-	var key := event as InputEventKey
+	if event is InputEventKey:
+		_handle_key(event as InputEventKey)
+	elif event is InputEventMouseButton:
+		_handle_mouse_button(event as InputEventMouseButton)
+
+func _handle_key(key: InputEventKey) -> void:
 	if not key.pressed or key.echo:
 		return
 	accept_event()
@@ -48,6 +54,15 @@ func _gui_input(event: InputEvent) -> void:
 	var packed := key.get_keycode_with_modifiers()
 	_disarm()
 	captured.emit(packed)
+
+## Left/Right/Middle/wheel are left alone (they drive core editing elsewhere) — only the spare side
+## buttons (Mouse 4/5) are bindable, per ShortcutBinding.BINDABLE_MOUSE_BUTTONS.
+func _handle_mouse_button(mouse: InputEventMouseButton) -> void:
+	if not mouse.pressed or not (mouse.button_index in ShortcutBinding.BINDABLE_MOUSE_BUTTONS):
+		return
+	accept_event()
+	_disarm()
+	captured.emit(ShortcutBinding.pack_mouse_button(mouse.button_index))
 
 func _disarm() -> void:
 	_armed = false

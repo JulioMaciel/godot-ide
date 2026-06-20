@@ -78,3 +78,22 @@ func test_reset_restores_default() -> void:
 	_registry.rebind(ShortcutActions.SAVE, KEY_K | KEY_MASK_CTRL)
 	_registry.reset(ShortcutActions.SAVE)
 	assert_eq(_registry.binding_of(ShortcutActions.SAVE), KEY_S | KEY_MASK_CTRL)
+
+
+func _mouse_event(button_index: int) -> InputEventMouseButton:
+	var ev := InputEventMouseButton.new()
+	ev.button_index = button_index
+	ev.pressed = true
+	return ev
+
+
+func test_rebind_to_mouse_button_then_match_action_resolves() -> void:
+	_registry.rebind(ShortcutActions.NAVIGATE_BACK, ShortcutBinding.pack_mouse_button(MOUSE_BUTTON_XBUTTON1))
+	assert_eq(_registry.match_action(_mouse_event(MOUSE_BUTTON_XBUTTON1)), ShortcutActions.NAVIGATE_BACK)
+	# The action's old keyboard default no longer matches once it's rebound to the mouse button.
+	assert_ne(_registry.match_action(_key_event(KEY_LEFT | KEY_MASK_ALT)), ShortcutActions.NAVIGATE_BACK)
+
+
+func test_display_of_mouse_button_binding() -> void:
+	_registry.rebind(ShortcutActions.NAVIGATE_FORWARD, ShortcutBinding.pack_mouse_button(MOUSE_BUTTON_XBUTTON2))
+	assert_eq(_registry.display_of(ShortcutActions.NAVIGATE_FORWARD), "Mouse Forward Button")
