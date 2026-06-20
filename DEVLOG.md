@@ -17,7 +17,63 @@ when in doubt, `CLAUDE.md` reflects the current standing decision.
 
 ---
 
-## 2026-06-20 — engine documentation: F12-to-doc-tab + hover signature card (ClassDB, offline)
+## 2026-06-20 — engine documentation v2: bundled prose + rich-text doc tabs (supersedes v1 below)
+
+The first cut (v1, next entry) sourced docs from runtime **ClassDB**, which carries structure but
+**no prose** — and, crucially, ClassDB has no entries for **builtin/Variant types** (`String`,
+`Vector2`, `int`…) or globals, so F12/hover on the most common things (the user's `String` repro) did
+nothing. Confirmed the engine binary exports empty `<description>` blocks via `--doctool` (0 files with
+prose). The authored documentation lives only in the Godot **source repo**, so v2 bundles it.
+
+**Bundling.** A blobless sparse clone of `godotengine/godot` at tag `4.6.1-stable` pulls just
+`doc/classes/*.xml` + `modules/*/doc_classes/*.xml` (real prose; `Sprite2D` 6 KB vs 2 KB from doctool),
+flattened into `res://docs/classes/` — 1058 files, ~12 MB (covers classes, builtins, `@GlobalScope`,
+`@GDScript`). `export_presets.cfg` gains `include_filter="docs/classes/*.xml"` so they pack into the PCK
+(EXE 100 → 108 MB). Loaded lazily per class at runtime (no startup cost, no preprocessing step).
+
+**New classes (SRP).**
+- `intel/doc_xml_source.gd` (`DocXmlSource`, static) — parses one class XML on demand (`XMLParser`) into
+  a `ClassDocPage`: brief/description + members (each `ClassMemberDoc` with kind, signature built from
+  the XML types, and raw doc-markup `description`). Caches pages; `member()`/`declaring_class()` walk the
+  `inherits` chain; `global_owner()` indexes `@GlobalScope`/`@GDScript` so bare globals resolve.
+  Schema gotchas handled: methods/signals carry prose in a nested `<description>`, members/constants as
+  the element's own text; the common leading-tab indent is stripped while relative (code) indent is kept.
+- `features/doc_markup.gd` (`DocMarkup`, static) — converts Godot doc markup → RichTextLabel BBCode:
+  code blocks ([codeblocks]/[gdscript] kept, [csharp] dropped), inline [code], cross-refs
+  ([Class]/[method x]/[member x]/[param x]/… → coloured names), passthrough [b]/[i]/[u]/[url],
+  [br]/[lb]/[rb]. Consumes code regions literally so `arr[0]` inside code isn't mis-parsed as a tag.
+- `features/doc_page_render.gd` (`DocPageRender`, static) — `ClassDocPage` → the doc tab's BBCode
+  (title + inheritance + description, then a section per kind, each member = coloured declaration +
+  prose). `member_block` reused per member.
+- `ui/doc_page_view.gd` (`DocPageView` extends PanelContainer) — the rich-text tab: a scrolling,
+  selectable RichTextLabel. Hosted in an EditorGroup's editor-host but tracked in a **separate**
+  `doc_views` dict (it isn't a CodeEditorView), so the code-view iterations (theme/save/session) skip it
+  for free. `EditorGroup.active_doc_view` mirrors `active_view` (which is null while a doc page shows);
+  `has()`/`is_empty()` account for both. The shell branches `_on_document_opened/_on_active_changed/
+  _on_document_closed` on `_is_doc_path`; `_open_doc_tab` renders BBCode and opens it under the
+  `godot-doc://` synthetic path (still skipped from indexing/diagnostics/auto-save/session as in v1).
+- `intel/class_member_doc.gd` / `intel/class_doc_page.gd` carry the prose now; `ClassMemberDoc.
+  declaration_line()` is the shared member format (doc tab + hover card). `SymbolCard` gained the prose.
+
+**Resolution.** `CompletionEngine.native_symbol_at` now gates on `DocXmlSource.has(name)` (covers
+builtins), resolves member access to the **declaring** class (so F12 on `sprite.position` opens
+`Node2D`), and falls back to `global_owner` for bare `print`/`sin`. This fixes the `String` repro.
+
+**Removed (superseded):** `intel/class_doc_index.gd` (ClassDB builder), `features/class_doc_text.gd`
+(code-buffer renderer), and the read-only-CodeEditorView doc path (`CodeEditorView.make_read_only` /
+`LineCommentGutter.suppress`) + their tests.
+
+**Verification.** Parse-clean; suite 310/310 (new: `doc_markup`, `doc_xml_source`, `doc_page_render`,
+rewritten `symbol_card` + `native_doc_resolve`); headless main-scene boot clean; a headless snapshot of
+a `DocPageView` (String page) + hover cards rendered correctly (rich text, prose, colours); EXE rebuilt
+108 MB (docs packed). The hover/CodeEditorView custom-tooltip infra from v1 is unchanged.
+
+Known v2 limitations: F12 to a member opens the owner page at the top (no scroll-to-member in the
+RichTextLabel yet); cross-reference names are coloured but not yet clickable.
+
+---
+
+## 2026-06-20 — engine documentation v1 (SUPERSEDED by v2 above): ClassDB-only, structure-only
 
 Implements the `TODO.md` "Access to GD Script documentation" item. **Decision (user-chosen):** source
 docs from **runtime ClassDB introspection only** — no bundled `doc/classes/*.xml`, no online fetch, no

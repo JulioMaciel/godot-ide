@@ -175,9 +175,11 @@ func _locate_member(type_name: String, member: String) -> Dictionary:
 
 # --- Native (engine) documentation target -----------------------------------
 
-## Resolves the identifier under the caret to an engine/ClassDB documentation target: `{cls, member}`
-## (member "" for a bare class name), or `{}` when it isn't a native type/member. Complements
-## `locate_definition` — the shell tries source first (project), then this for the doc tab + hover.
+## Resolves the identifier under the caret to a documentation target: `{cls, member}` (member "" for
+## a bare type name), or `{}` when it isn't a documented engine symbol. Covers engine classes, builtin
+## types (String, Vector2, …) and global functions/constants (print, sin, PI) — anything the bundled
+## Godot doc XML carries. Complements `locate_definition`: the shell tries project source first, then
+## this (for the doc tab + hover). Members resolve to their *declaring* class so F12 opens the owner.
 func native_symbol_at(text: String, _current_path: String, line: int, column: int) -> Dictionary:
 	var lines := text.split("\n")
 	if line < 0 or line >= lines.size():
@@ -192,17 +194,25 @@ func native_symbol_at(text: String, _current_path: String, line: int, column: in
 	if before.ends_with("."):
 		var receiver := before.substr(0, before.length() - 1).strip_edges()
 		var receiver_type := _self_base(text) if receiver == "self" else _expression_type(text, receiver)
-		if _is_native_class(receiver_type):
-			return {cls = receiver_type, member = word}
-		# Project-typed (or self) receiver: the member may be inherited from a native ancestor.
-		var declarer := ClassDocIndex.declaring_class(_native_ancestor(receiver_type), word)
-		return {cls = declarer, member = word} if not declarer.is_empty() else {}
-	# A bare native class name (used as a type / value): open its page directly.
-	if _is_native_class(word):
+		var doc_type := receiver_type if DocXmlSource.has(receiver_type) else _native_ancestor(receiver_type)
+		if doc_type.is_empty():
+			return {}
+		var declarer := DocXmlSource.declaring_class(doc_type, word)
+		if not declarer.is_empty():
+			return {cls = declarer, member = word}
+		return {cls = doc_type, member = word}  # member undocumented — still open the type's page
+	# A bare type name (engine class or builtin) used as a type / value: open its page directly.
+	if not _project_index.path_of(word).is_empty():
+		return {}  # project class — F12 already handled it via locate_definition
+	if DocXmlSource.has(word):
 		return {cls = word, member = ""}
+	# A bare global function / constant (print, sin, PI, OK, …).
+	var owner := DocXmlSource.global_owner(word)
+	if not owner.is_empty():
+		return {cls = owner, member = word}
 	# A bare identifier that's a member inherited from this script's native base class.
-	if _project_index.path_of(word).is_empty() and _decl_line(text, word) < 0:
-		var declarer := ClassDocIndex.declaring_class(_native_ancestor(_self_base(text)), word)
+	if _decl_line(text, word) < 0:
+		var declarer := DocXmlSource.declaring_class(_native_ancestor(_self_base(text)), word)
 		if not declarer.is_empty():
 			return {cls = declarer, member = word}
 	return {}

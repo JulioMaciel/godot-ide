@@ -15,6 +15,10 @@ var tab_strip: TabStrip
 var editor_host: Control
 var views: Dictionary[String, CodeEditorView] = {}
 var active_view: CodeEditorView = null
+# Read-only documentation tabs (godot-doc://Class) — hosted alongside `views` but a different control
+# type (RichTextLabel page), so tracked separately. `active_view` is null while one of these is shown.
+var doc_views: Dictionary[String, DocPageView] = {}
+var active_doc_view: DocPageView = null
 var preview_path: String = ""  # the single reusable "preview" tab in this group, or ""
 
 func _init() -> void:
@@ -72,10 +76,10 @@ func _edge_at(at_position: Vector2) -> Edge:
 		return Edge.BOTTOM
 	return Edge.CENTER
 
-## True if this group currently shows `path`.
+## True if this group currently shows `path` (a code view or a documentation tab).
 func has(path: String) -> bool:
-	return views.has(path)
+	return views.has(path) or doc_views.has(path)
 
 ## Whether the group has no open documents (drives split collapse).
 func is_empty() -> bool:
-	return views.is_empty()
+	return views.is_empty() and doc_views.is_empty()

@@ -92,14 +92,6 @@ func set_trait_provider(provider: Callable) -> void:
 func set_hover_provider(provider: Callable) -> void:
 	_hover_provider = provider
 
-## Turns this view into a read-only documentation pane: no edits, no completion, and the floating
-## comment affordance suppressed. Caret movement / selection / Ctrl-F still work for reading.
-func make_read_only() -> void:
-	editable = false
-	code_completion_enabled = false
-	if _comment_gutter != null:
-		_comment_gutter.suppress()
-
 func _configure(highlighter: CodeHighlighter, tab_size: int) -> void:
 	syntax_highlighter = highlighter
 	indent_size = tab_size

@@ -490,10 +490,12 @@ func _is_doc_path(path: String) -> bool:
 	return path.begins_with(DOC_SCHEME)
 
 func _on_document_opened(doc: EditorDocument, group: EditorGroup) -> void:
-	if not _is_doc_path(doc.path):
-		_engine.refresh_file(doc.path, doc.text)  # never index a synthetic doc tab as a project file
-	var view := _create_view(doc, group)
-	group.views[doc.path] = view
+	if _is_doc_path(doc.path):
+		# A read-only documentation page (RichTextLabel), not a code view — never indexed as a file.
+		group.doc_views[doc.path] = _create_doc_view(doc, group)
+	else:
+		_engine.refresh_file(doc.path, doc.text)
+		group.views[doc.path] = _create_view(doc, group)
 	group.tab_strip.add_document(doc)
 	_save_session()
 
@@ -505,6 +507,12 @@ func _on_document_closed(path: String, group: EditorGroup) -> void:
 			group.active_view = null
 		view.queue_free()
 		group.views.erase(path)
+	if group.doc_views.has(path):
+		var page: DocPageView = group.doc_views[path]
+		if page == group.active_doc_view:
+			group.active_doc_view = null
+		page.queue_free()
+		group.doc_views.erase(path)
 	if path == group.preview_path:
 		group.preview_path = ""
 	_carets.erase(path)
@@ -522,12 +530,20 @@ func _on_document_closed(path: String, group: EditorGroup) -> void:
 func _on_active_changed(doc: EditorDocument, group: EditorGroup) -> void:
 	if group.active_view != null:
 		group.active_view.visible = false
+		group.active_view = null
+	if group.active_doc_view != null:
+		group.active_doc_view.visible = false
+		group.active_doc_view = null
 	if group.views.has(doc.path):
 		var view: CodeEditorView = group.views[doc.path]
 		view.visible = true
 		view.queue_redraw()
 		view.grab_focus()
 		group.active_view = view
+	elif group.doc_views.has(doc.path):
+		var page: DocPageView = group.doc_views[doc.path]
+		page.visible = true
+		group.active_doc_view = page
 	group.tab_strip.set_active(doc.path)
 	_set_active_group(group)  # activating a doc focuses its group
 	# Check the focused file for errors + lint warnings (once on focus — not on bulk restore).
@@ -546,14 +562,6 @@ func _create_view(doc: EditorDocument, group: EditorGroup) -> CodeEditorView:
 	# visible. The view fills the host via set_anchors_and_offsets_preset in _configure.
 	group.editor_host.add_child(view)
 	view.bind_document(doc, _make_highlighter(doc.text), _tab_size())
-	# A documentation tab is a read-only reference: only the group-focus + caret wiring, none of the
-	# editing/validation/completion machinery (it isn't a project file).
-	if _is_doc_path(doc.path):
-		view.make_read_only()
-		view.caret_moved.connect(_on_view_caret_moved)
-		view.focus_entered.connect(_set_active_group.bind(group))
-		view.drop_received.connect(_on_view_drop_received.bind(group))
-		return view
 	view.text_edited.connect(group.tab_strip.update_modified)
 	view.text_edited.connect(_on_view_edited)
 	view.caret_moved.connect(_on_view_caret_moved)
@@ -582,9 +590,19 @@ func _hover_card_bbcode(line: int, column: int, view: CodeEditorView) -> String:
 	if native.is_empty():
 		return ""
 	if String(native.member).is_empty():
-		return SymbolCard.cls(native.cls, ClassDocIndex.inheritance_chain(native.cls))
-	var doc := ClassDocIndex.member(native.cls, native.member)
+		var page := DocXmlSource.page(native.cls)
+		return SymbolCard.cls(native.cls, page.chain, page.brief)
+	var doc := DocXmlSource.member(native.cls, native.member)
 	return SymbolCard.member(doc) if doc != null else ""
+
+## Builds the read-only documentation page for a `godot-doc://` tab (its EditorDocument's text is the
+## rendered BBCode). Focusing the page activates its group, like a code view.
+func _create_doc_view(doc: EditorDocument, group: EditorGroup) -> DocPageView:
+	var view := DocPageView.new()
+	group.editor_host.add_child(view)
+	view.display(doc.text)
+	view.focus_taken.connect(_set_active_group.bind(group))
+	return view
 
 ## A tab was dropped onto a view's editing area (CodeEdit forwards what its own mouse_filter would
 ## otherwise swallow — see `EditorGroup.accept_drop`).
@@ -1426,38 +1444,18 @@ func _go_to_definition() -> void:
 	else:
 		DebugLog.line("[go-to] no definition under caret")
 
-## Opens (or focuses) the read-only documentation tab for engine class `cls`, scrolling to `member`
-## when given. Built from ClassDB introspection — no prose, structure only.
-func _open_doc_tab(cls: String, member: String) -> void:
-	if not ClassDocIndex.exists(cls):
-		DebugLog.line("[doc] no engine class '%s'" % cls)
+## Opens (or focuses) the read-only documentation tab for `cls` (engine class, builtin type, or a
+## @global doc). Rendered as rich text from the bundled Godot doc XML (full prose).
+func _open_doc_tab(cls: String, _member: String) -> void:
+	if not DocXmlSource.has(cls):
+		DebugLog.line("[doc] no documentation for '%s'" % cls)
 		return
 	var doc_path := DOC_SCHEME + cls
 	if _tree.has_path(doc_path):
 		_focus_path(doc_path)
 	else:
-		var text := ClassDocText.render(ClassDocIndex.page(cls))
-		_active_group.store.open(doc_path, text)
-	_scroll_doc_to_member(doc_path, member)
-	DebugLog.line("[doc] open %s%s" % [cls, "." + member if not member.is_empty() else ""])
-
-## Places the caret on the line that declares `member` in an open doc tab (best-effort, by name).
-func _scroll_doc_to_member(doc_path: String, member: String) -> void:
-	var view := _view_anywhere(doc_path)
-	if view == null:
-		return
-	if member.is_empty():
-		view.set_caret_line(0)
-		view.grab_focus()
-		return
-	var re := RegEx.create_from_string("\\b%s\\b" % member)
-	for i in view.get_line_count():
-		if re.search(view.get_line(i)) != null:
-			view.set_caret_line(i)
-			view.set_caret_column(0)
-			view.center_viewport_to_caret()
-			break
-	view.grab_focus()
+		_active_group.store.open(doc_path, DocPageRender.render(DocXmlSource.page(cls)))
+	DebugLog.line("[doc] open %s" % cls)
 
 ## F2: rename the symbol under the caret. A project `class_name` (global, unique) renames
 ## across all files; anything else renames within the current file only (avoids clobbering
