@@ -238,7 +238,7 @@ is the only coordinator.
   (`trait_block` / `trait_block_parser` / `trait_index`).
 - `features/` — controllers (Nodes) + pure helpers: completion, auto-save,
   auto-type, auto-format/spacing, find/search, diagnostics (`gdscript_checker`,
-  `diagnostic_parser`, `gd_linter`, `diagnostics_controller`, `quick_fix` /
+  `diagnostic_parser`, `gd_linter`, `shadow_lint`, `diagnostics_controller`, `quick_fix` /
   `signal_call_fix`, `trait_collision`, `project_diagnostics_runner`), traits
   (`trait_mirror` / `trait_sync` / `trait_controller`), sugar (`match_fill`,
   `new_line_sugar`, `enum_strenum_convert`, string-enum), `editor_group_tree`.
@@ -262,7 +262,7 @@ session (open files, active tab, per-file caret, and split layout).
 · `Ctrl+,` settings · `Ctrl+F` find/replace · `Ctrl+Shift+F` project search ·
 `F12` go-to-def · `F2` rename · `Ctrl+.` quick-fix / context action ·
 `Ctrl+Shift+M` problems panel · `Ctrl+Shift+B` project scan · `Alt+Home` docs
-overlay (`Esc` closes).
+overlay (`Esc` closes) · `Ctrl+/` (or double-tap `Ctrl`) toggle line/block comment.
 
 ---
 
@@ -366,6 +366,10 @@ overlay (`Esc` closes).
   disables CodeEdit's built-in menu in favour of ours.
 - A plain `Window` has **no built-in Escape-to-close** — extend
   `ui/popup_window.gd` (`PopupWindow`).
+- **`TabBar` has NO per-tab font-colour API** (only `set_tab_title`/`set_tab_icon`/…). To show a
+  per-tab colour (e.g. a file's `class_name` colour) use a tinted **swatch icon** via
+  `set_tab_icon`, not the title text. (The file panel is a `Tree`, which *does* support per-row
+  `set_custom_color`.) See `TabStrip`/`ProjectFileTree` class-colour tinting.
 - `wrap_controls = true` sizes a `Window` to its content's **combined minimum
   size** — a tall, variable-height child (e.g. a `ColorPicker` with its
   swatches/sliders) can stretch the window past the app edge, pushing a button row
@@ -400,6 +404,11 @@ overlay (`Esc` closes).
   path). So "yellow" diagnostics are our **own in-process lints** (`features/gd_linter.gd`)
   enforcing this file's rules; quick-fixes live in `features/quick_fix.gd`. Extend
   by adding a rule + regex to `GdLinter` (and a parallel fixer).
+- **Shadowed-name ERRORS** (`features/shadow_lint.gd`, `ShadowLint`) are a separate
+  in-process lint (gated by `editor/shadow_errors`): a `var`/`const`/param/for-var whose
+  name collides with a base-class member (`extends` chain via ClassDB) or a global
+  identifier — Godot only *warns* on these, we raise them to red. Its own merged source
+  (`_shadow`) in `DiagnosticsController`, parallel to the lint/trait sources.
 - **Project-wide scan via `--editor --quit` is unreliable** (doesn't report parse
   errors for loose `.gd` not attached to a scene). Reliable project-wide = one
   `--check-only` per file (the on-demand batch scanner, `Ctrl+Shift+B`).

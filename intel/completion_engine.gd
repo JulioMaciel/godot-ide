@@ -55,6 +55,15 @@ func project_class_names() -> PackedStringArray:
 func strenum_class_names() -> PackedStringArray:
 	return _project_index.strenum_names()
 
+## The project `class_name` declared in `path`, or "" when the file declares none.
+func class_name_at_path(path: String) -> String:
+	return _project_index.class_name_of_path(path)
+
+## True when the class declared in `path` is a generated string-enum holder.
+func is_strenum_path(path: String) -> bool:
+	var declared := _project_index.class_name_of_path(path)
+	return not declared.is_empty() and _project_index.is_strenum(declared)
+
 ## True when `name` is a project `class_name` (a global, uniquely-named symbol — safe to
 ## rename project-wide). Used by F2 to choose project-wide vs current-file scope.
 func is_project_class(name: String) -> bool:

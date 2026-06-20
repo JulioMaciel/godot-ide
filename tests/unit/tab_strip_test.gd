@@ -1,0 +1,34 @@
+extends "res://tests/framework/node_test_case.gd"
+## Covers TabStrip's class-colour swatch icons — the per-tab colour cue (TabBar can't tint the title
+## text, so a file's class colour shows as a small leading icon; no class_name -> no icon).
+
+var _strip: TabStrip
+
+
+func before_test() -> void:
+	super.before_test()
+	_strip = TabStrip.new()
+	_mount(_strip)
+
+
+func test_class_file_tab_gets_swatch_icon() -> void:
+	_strip.set_color_resolver(func(path: String) -> Color:
+		return Color(1, 0, 0) if path == "res://creature.gd" else Color(0, 0, 0, 0))
+	_strip.add_document(EditorDocument.new("res://creature.gd", ""))
+	_strip.add_document(EditorDocument.new("res://plain.gd", ""))
+	assert_not_null(_strip.get_tab_icon(0))  # declares a class_name -> coloured swatch
+	assert_null(_strip.get_tab_icon(1))      # no class_name -> no icon
+
+
+func test_refresh_icons_picks_up_new_colour() -> void:
+	_strip.set_color_resolver(func(_path: String) -> Color: return Color(0, 0, 0, 0))
+	_strip.add_document(EditorDocument.new("res://a.gd", ""))
+	assert_null(_strip.get_tab_icon(0))
+	_strip.set_color_resolver(func(_path: String) -> Color: return Color(0, 1, 0))
+	_strip.refresh_icons()
+	assert_not_null(_strip.get_tab_icon(0))
+
+
+func test_no_resolver_leaves_tabs_iconless() -> void:
+	_strip.add_document(EditorDocument.new("res://a.gd", ""))
+	assert_null(_strip.get_tab_icon(0))

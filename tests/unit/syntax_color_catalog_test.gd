@@ -21,3 +21,10 @@ func test_describe_known_id() -> void:
 
 func test_describe_unknown_id_is_empty() -> void:
 	assert_eq(SyntaxColorCatalog.describe(&"cat:nonexistent"), "")
+
+
+func test_includes_constant_and_string_categories() -> void:
+	var ids := SyntaxColorCatalog.ids()
+	assert_has(ids, SyntaxColorStore.CAT_CONSTANT)
+	assert_has(ids, SyntaxColorStore.CAT_STRING)
+	assert_has(ids, SyntaxColorStore.CAT_STRING_NAME)

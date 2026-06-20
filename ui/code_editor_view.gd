@@ -24,6 +24,8 @@ var _mirror_ranges: Array[Vector2i] = []
 var _diag_lines: Array[int] = []
 # Diagnostic message per line, for the hover tooltip.
 var _diag_messages: Dictionary[int, String] = {}
+# Floating "comment this line/block" affordance pinned to the focused line.
+var _comment_gutter: LineCommentGutter
 
 const _DIAG_GUTTER := 0
 
@@ -58,6 +60,9 @@ func _ready() -> void:
 	caret_changed.connect(_on_caret_changed)
 	code_completion_requested.connect(_on_code_completion_requested)
 	focus_exited.connect(_on_focus_exited)
+	_comment_gutter = LineCommentGutter.new()
+	_comment_gutter.attach(self)
+	_comment_gutter.toggle_requested.connect(toggle_comment)
 
 ## Attaches a document and configures appearance/behaviour. Setting the initial
 ## text must not be reported as a user edit, so the change signal is suppressed.
@@ -115,6 +120,7 @@ func _configure(highlighter: CodeHighlighter, tab_size: int) -> void:
 	add_theme_color_override(&"selection_color", ThemeProvider.SELECTION)
 	add_theme_color_override(&"current_line_color", ThemeProvider.CURRENT_LINE)
 	add_theme_color_override(&"line_number_color", ThemeProvider.FG_DIM)
+	highlight_current_line = Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.HIGHLIGHT_CURRENT_LINE, true)
 
 ## Drop target for a tab dragged onto the editing area (CodeEdit otherwise swallows the drop search
 ## at its own mouse_filter STOP before it ever reaches the owning EditorGroup ancestor — see
@@ -700,6 +706,53 @@ func _on_caret_changed() -> void:
 func _on_focus_exited() -> void:
 	if document != null:
 		line_left.emit(self, get_caret_line())
+
+## Comments/uncomments the focused line, or the whole selected block (commenting if any line
+## isn't yet commented, else uncommenting — see CommentToggle). Driven by the gutter affordance
+## and the toggle-comment shortcut / double-Ctrl gesture. Reported as an edit so the tab/auto-save/
+## lint react; a fully read-only trait-mirror range is left untouched (edit the trait source).
+func toggle_comment() -> void:
+	if document == null:
+		return
+	var target := CommentToggle.selection_range(has_selection(), get_caret_line(),
+		get_selection_from_line(), get_selection_to_line(), get_selection_to_column())
+	if _traits_enabled() and _range_in_mirror(target.x, target.y):
+		DebugLog.line("[comment] read-only mirror — edit the trait source")
+		return
+	var lines := PackedStringArray()
+	for i in range(target.x, target.y + 1):
+		lines.append(get_line(i))
+	var toggled := CommentToggle.toggle(lines)
+	var had_selection := has_selection()
+	_suppress_text_signal = true
+	for offset in toggled.size():
+		set_line(target.x + offset, toggled[offset])
+	if had_selection:
+		select(target.x, 0, target.y, get_line(target.y).length())
+	else:
+		set_caret_line(target.x)
+		set_caret_column(clampi(get_caret_column(), 0, get_line(target.x).length()))
+	_suppress_text_signal = false
+	_refresh_mirror_ranges()
+	if _comment_gutter != null:
+		_comment_gutter.refresh()
+	document.text = text
+	document.is_modified = true
+	text_edited.emit(document)
+
+func _range_in_mirror(from_line: int, to_line: int) -> bool:
+	for i in range(from_line, to_line + 1):
+		for range_lines in _mirror_ranges:
+			if i >= range_lines.x and i <= range_lines.y:
+				return true
+	return false
+
+## Re-applies the line-decoration settings live (current-line highlight + the comment gutter),
+## called by the shell when their toggles change.
+func refresh_line_decorations() -> void:
+	highlight_current_line = Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.HIGHLIGHT_CURRENT_LINE, true)
+	if _comment_gutter != null:
+		_comment_gutter.refresh()
 
 ## Replaces one line's text in place (used by auto type-by-value). Does not disturb
 ## the caret on other lines; reported as an edit so the document stays in sync.

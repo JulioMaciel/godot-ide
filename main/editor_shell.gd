@@ -57,6 +57,9 @@ var _rename_project: bool = false
 var _session := SessionStore.new()
 var _carets: Dictionary[String, Vector2i] = {}
 var _restoring: bool = false
+# Timestamp of the last lone-Ctrl tap, for the double-tap-Ctrl comment gesture (0 = no pending tap).
+var _last_ctrl_tap_ms: int = 0
+const _DOUBLE_CTRL_WINDOW_MS := 400
 # Paths with edits not yet validated. Diagnostics run when the user settles (leaves the line
 # or the view blurs) — never mid-typing — so this marks which docs need a pass at that point.
 var _unvalidated: Dictionary[String, bool] = {}
@@ -231,6 +234,7 @@ func _build_ui() -> void:
 	_file_tree = ProjectFileTree.new()
 	_file_tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	_file_tree.custom_minimum_size = Vector2(180, 0)
+	_file_tree.set_class_color_resolver(_class_color_for_path)
 	left.add_child(_file_tree)
 	_file_tree.set_show_hidden(_show_hidden_button.button_pressed)
 
@@ -345,6 +349,8 @@ func _wire() -> void:
 	_color_dialog = ColorPickerDialog.new()
 	add_child(_color_dialog)
 	_color_dialog.picked.connect(_on_color_picked)
+	_color_dialog.preview.connect(_on_color_preview)
+	_color_dialog.cancelled.connect(_on_color_cancelled)
 
 	_file_tree.file_requested.connect(_on_file_requested)
 	_file_tree.file_context_requested.connect(_on_file_context)
@@ -386,6 +392,7 @@ func _register_group(group: EditorGroup) -> void:
 	group.store.document_closed.connect(_on_document_closed.bind(group))
 	group.store.active_document_changed.connect(_on_active_changed.bind(group))
 	group.store.document_modified.connect(group.tab_strip.update_modified)
+	group.tab_strip.set_color_resolver(_tab_swatch_color_for_path)
 	group.tab_strip.tab_activated.connect(_on_tab_activated.bind(group))
 	group.tab_strip.tab_close_requested.connect(_on_tab_close_requested.bind(group))
 	group.tab_strip.tab_context_requested.connect(_on_tab_context.bind(group))
@@ -624,10 +631,12 @@ func _on_tab_action(action: TabContextMenu.Action, path: String) -> void:
 					group.store.close(p)
 
 func _on_folder_selected(dir: String) -> void:
-	_file_tree.set_root(dir)
+	# Build the class index before populating the tree, so file rows resolve their class colour on the
+	# first pass (the tree's colour resolver reads the engine index).
 	_engine.set_project(dir)
 	if _trait != null:
 		_trait.build(dir)
+	_file_tree.set_root(dir)
 	Settings.set_string(SettingsKeys.SECTION_EDITOR, SettingsKeys.LAST_PROJECT_DIR, dir)
 
 func _on_file_requested(path: String, mode: int) -> void:
@@ -737,7 +746,7 @@ func _reindex_project() -> void:
 	_engine.set_project(root)
 	if _trait != null:
 		_trait.build(root)
-	_file_tree.refresh()
+	_refresh_class_colors()
 
 ## Builds a GDScript highlighter for `text`, bundling project class names + trait names so the
 ## factory can colour user types/traits (through SyntaxColors, honouring user colour overrides).
@@ -752,6 +761,43 @@ func _rebuild_highlighters() -> void:
 	for view in _all_views():
 		if view.document != null:
 			view.syntax_highlighter = _make_highlighter(view.document.text)
+
+## The syntax colour of the class declared in `path` (mirrors the highlighter's class/strenum
+## colouring, honouring per-name overrides), or a transparent colour when the file declares no
+## class_name. Drives the tab swatches + file-tree row colours.
+func _class_color_for_path(path: String) -> Color:
+	var declared := _engine.class_name_at_path(path)
+	if declared.is_empty():
+		return Color(0, 0, 0, 0)
+	if _engine.is_strenum_path(path):
+		return SyntaxColors.strenum_color(declared)
+	return SyntaxColors.user_class_color(declared)
+
+## The tab swatch colour for `path`: shown only when the declared class/strenum has an explicit
+## per-name colour override — a category-level or default colour leaves the tab iconless, unlike
+## the full cascade `_class_color_for_path` uses for file-tree row tinting.
+func _tab_swatch_color_for_path(path: String) -> Color:
+	var declared := _engine.class_name_at_path(path)
+	if declared.is_empty() or not SyntaxColors.has_user_override(declared):
+		return Color(0, 0, 0, 0)
+	return SyntaxColorStore.color_of(SyntaxColorStore.name_id(declared))
+
+## Re-applies the class-colour swatch on every group's tabs (cheap — no disk access).
+func _refresh_tab_colors() -> void:
+	for group in _tree.groups():
+		group.tab_strip.refresh_icons()
+
+## Re-tints class-colour UI in place (tab swatches + existing file-tree rows) without a disk rebuild —
+## safe to call frequently (saves, live colour preview); preserves the tree's expand/scroll state.
+func _recolor_class_ui() -> void:
+	_refresh_tab_colors()
+	_file_tree.recolor()
+
+## Re-applies all class-colour-driven UI after the project class *set* changed (files added/removed/
+## renamed). Rebuilds the tree from disk, so reserve it for structural changes.
+func _refresh_class_colors() -> void:
+	_refresh_tab_colors()
+	_file_tree.refresh()
 
 # --- Editor context menu (right-click): nav + syntax colours + enum convert --
 
@@ -862,11 +908,30 @@ func _color_target_label(id: StringName) -> String:
 		return "'%s'" % text.trim_prefix(SyntaxColorStore.PREFIX_NAME)
 	return "'%s'" % text
 
+## Live preview as the user drags the picker: stage the colour in the store's transient (non-persisted)
+## layer and repaint, so the editor shows the change without committing it to disk.
+func _on_color_preview(color: Color) -> void:
+	if _pending_color_id.is_empty():
+		return
+	SyntaxColorStore.set_preview(_pending_color_id, color)
+	_rebuild_highlighters()
+	_recolor_class_ui()  # live tab-swatch + tree-row preview (in place, no disk rebuild)
+
 func _on_color_picked(color: Color) -> void:
+	SyntaxColorStore.clear_preview()
 	if _pending_color_id.is_empty():
 		return
 	SyntaxColorStore.set_color(_pending_color_id, color)
 	_rebuild_highlighters()
+	_recolor_class_ui()
+	_pending_color_id = &""
+
+## Cancel/close: drop the transient preview and repaint back to the persisted colours (rollback).
+func _on_color_cancelled() -> void:
+	SyntaxColorStore.clear_preview()
+	_rebuild_highlighters()
+	_recolor_class_ui()
+	_pending_color_id = &""
 
 func _reset_colors(specific_id: StringName, category_id: StringName) -> void:
 	# Step down the resolution cascade one level per reset: clear the most-specific override that's set,
@@ -876,12 +941,14 @@ func _reset_colors(specific_id: StringName, category_id: StringName) -> void:
 	elif not category_id.is_empty() and SyntaxColorStore.has(category_id):
 		SyntaxColorStore.clear(category_id)
 	_rebuild_highlighters()
+	_recolor_class_ui()
 
 ## A bulk-colour category was chosen from the "Editor colours" submenu (empty id = reset everything).
 func _on_bulk_color(category_id: StringName) -> void:
 	if category_id.is_empty():
 		SyntaxColorStore.clear_all()
 		_rebuild_highlighters()
+		_recolor_class_ui()
 	else:
 		_open_color_dialog(category_id)
 
@@ -972,6 +1039,9 @@ func _persist(doc: EditorDocument) -> void:
 	var view := _view_anywhere(doc.path)
 	if view != null:
 		view.syntax_highlighter = _make_highlighter(doc.text)
+	# A save may have added/removed/renamed this file's class_name — re-tint its tab swatch + tree row
+	# in place (autosave hits this often; never rebuild the tree here or it would collapse while typing).
+	_recolor_class_ui()
 	# Re-sync trait mirrors project-wide when a trait-definition file changes.
 	if _trait != null:
 		_trait.on_file_saved(doc.path, doc.text)
@@ -1094,6 +1164,12 @@ func _shortcut_input(event: InputEvent) -> void:
 		_hide_docs()
 		get_viewport().set_input_as_handled()
 		return
+	# Double-tap Ctrl (no other key between) toggles the line/block comment — a gesture the packed-
+	# keycode registry can't express, so it lives here (gated by `editor/double_ctrl_comment`).
+	if _detect_double_ctrl(key):
+		_toggle_comment_active()
+		get_viewport().set_input_as_handled()
+		return
 	var action := _shortcuts.match_action(key)
 	if action == &"":
 		return
@@ -1129,6 +1205,28 @@ func _dispatch_shortcut(action: StringName) -> void:
 			_scan_runner.start()
 		ShortcutActions.TOGGLE_DOCS:
 			_toggle_docs()
+		ShortcutActions.TOGGLE_COMMENT:
+			_toggle_comment_active()
+
+## Returns true on the second of two quick lone-Ctrl taps (the double-Ctrl comment gesture). Any
+## non-Ctrl key — including a Ctrl+<key> combo — breaks the chord so real shortcuts aren't eaten.
+func _detect_double_ctrl(key: InputEventKey) -> bool:
+	if not Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.DOUBLE_CTRL_COMMENT, true):
+		return false
+	var lone_ctrl := key.keycode == KEY_CTRL and not key.shift_pressed and not key.alt_pressed and not key.meta_pressed
+	if not lone_ctrl:
+		_last_ctrl_tap_ms = 0
+		return false
+	var now := Time.get_ticks_msec()
+	if _last_ctrl_tap_ms != 0 and now - _last_ctrl_tap_ms <= _DOUBLE_CTRL_WINDOW_MS:
+		_last_ctrl_tap_ms = 0
+		return true
+	_last_ctrl_tap_ms = now
+	return false
+
+func _toggle_comment_active() -> void:
+	if _active_group.active_view != null:
+		_active_group.active_view.toggle_comment()
 
 ## Ctrl+.: the context action. Collects every fix available at the caret (lint auto-fixes for the
 ## line + match-case fill) and applies it directly when there's exactly one, or pops a menu when
@@ -1369,6 +1467,9 @@ func _on_setting_changed(section: StringName, key: StringName) -> void:
 			view.indent_size = new_tab_size
 	elif section == SettingsKeys.SECTION_EDITOR and key == SettingsKeys.HIDE_PRIVATE_MEMBERS:
 		_engine.hide_private_members = Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.HIDE_PRIVATE_MEMBERS, true)
+	elif section == SettingsKeys.SECTION_EDITOR and (key == SettingsKeys.HIGHLIGHT_CURRENT_LINE or key == SettingsKeys.LINE_COMMENT_BUTTON):
+		for view in _all_views():
+			view.refresh_line_decorations()
 	elif section == SettingsKeys.SECTION_EDITOR and key == SettingsKeys.DIAGNOSTICS_ENABLED:
 		if Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.DIAGNOSTICS_ENABLED, true):
 			if _active_group.active_view != null and _active_group.active_view.document != null:
@@ -1387,6 +1488,12 @@ func _on_setting_changed(section: StringName, key: StringName) -> void:
 				_diagnostics.request_lint(_active_group.active_view.document.path, _active_group.active_view.document.text)
 		else:
 			_diagnostics.clear_traits()
+	elif section == SettingsKeys.SECTION_EDITOR and key == SettingsKeys.SHADOW_ERRORS:
+		if Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.SHADOW_ERRORS, true):
+			if _active_group.active_view != null and _active_group.active_view.document != null:
+				_diagnostics.request_lint(_active_group.active_view.document.path, _active_group.active_view.document.text)
+		else:
+			_diagnostics.clear_shadow()
 
 func _close_active() -> void:
 	if _active_group.active_view != null and _active_group.active_view.document != null:

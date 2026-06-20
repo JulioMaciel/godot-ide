@@ -10,9 +10,15 @@ signal drop_forwarded(global_pos: Vector2, path: String)
 
 var _paths: Array[String] = []
 var _pinned: Dictionary[String, bool] = {}  # pinned paths (kept out of bulk-close, marked 📌)
+# path → class colour resolver (set by the shell). TabBar can't tint a tab's title text, so a file's
+# class colour is shown as a small square swatch icon instead; a transparent result means "no swatch".
+var _color_resolver := Callable()
 
 ## Drag payload key (a tab being dragged carries its document path); see _get_drag_data.
 const DRAG_TAB_KEY := &"tab_path"
+const _SWATCH_SIZE := 10
+# Cache of swatch textures by colour (shared across strips) so we don't rebuild a tiny image per tab.
+static var _swatch_cache: Dictionary[Color, ImageTexture] = {}
 
 func _ready() -> void:
 	tab_close_display_policy = TabBar.CLOSE_BUTTON_SHOW_NEVER  # middle-click closes (see _gui_input)
@@ -57,10 +63,43 @@ func _gui_input(event: InputEvent) -> void:
 			tab_context_requested.emit(_paths[idx], get_global_transform() * mb.position)
 			accept_event()
 
+## Supplies a `path -> Color` callback (transparent = no class). The strip shows each file's class
+## colour as a leading swatch icon, matching the editor's class highlighting + the file panel.
+func set_color_resolver(resolver: Callable) -> void:
+	_color_resolver = resolver
+
 func add_document(doc: EditorDocument) -> void:
 	_paths.append(doc.path)
 	add_tab(_title_for(doc))
-	current_tab = _paths.size() - 1
+	var idx := _paths.size() - 1
+	_apply_color_icon(idx, doc.path)
+	current_tab = idx
+
+## Re-applies every tab's class-colour swatch (after the project class index or a class colour changed).
+func refresh_icons() -> void:
+	for i in _paths.size():
+		_apply_color_icon(i, _paths[i])
+
+## Sets (or clears) tab `idx`'s swatch from the resolved class colour. Files declaring no class_name
+## get no icon — TabBar can't tint the title text, so the swatch is the colour cue.
+func _apply_color_icon(idx: int, path: String) -> void:
+	if not _color_resolver.is_valid():
+		return
+	var color: Color = _color_resolver.call(path)
+	if color.a <= 0.0:
+		set_tab_icon(idx, null)
+		return
+	set_tab_icon(idx, _swatch(color))
+	set_tab_icon_max_width(idx, _SWATCH_SIZE)
+
+static func _swatch(color: Color) -> ImageTexture:
+	if _swatch_cache.has(color):
+		return _swatch_cache[color]
+	var image := Image.create(_SWATCH_SIZE, _SWATCH_SIZE, false, Image.FORMAT_RGBA8)
+	image.fill(color)
+	var texture := ImageTexture.create_from_image(image)
+	_swatch_cache[color] = texture
+	return texture
 
 func remove_document(path: String) -> void:
 	var idx := _paths.find(path)

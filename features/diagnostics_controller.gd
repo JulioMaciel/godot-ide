@@ -17,6 +17,7 @@ var _checker: GdScriptChecker
 var _compiler: Dictionary[String, Array] = {}   # file -> Array[Diagnostic] (errors)
 var _lint: Dictionary[String, Array] = {}        # file -> Array[Diagnostic] (warnings)
 var _trait: Dictionary[String, Array] = {}       # file -> Array[Diagnostic] (trait collisions)
+var _shadow: Dictionary[String, Array] = {}      # file -> Array[Diagnostic] (shadowed-name errors)
 
 var _lint_timer: Timer
 var _pending_lint_path: String = ""
@@ -45,7 +46,7 @@ func _on_checked(file_path: String, diagnostics: Array[Diagnostic]) -> void:
 ## Schedules the as-you-type analysis (style lint + trait collisions) of `text` for `abs_path`,
 ## coalesced on a short debounce. Each sub-pass is gated independently in `_run_pending_lint`.
 func request_lint(abs_path: String, text: String) -> void:
-	if not (_lint_enabled() or _traits_enabled()):
+	if not (_lint_enabled() or _traits_enabled() or _shadow_enabled()):
 		return
 	_pending_lint_path = abs_path
 	_pending_lint_text = text
@@ -58,21 +59,27 @@ func _run_pending_lint() -> void:
 		_store(_lint, _pending_lint_path, GdLinter.lint(_pending_lint_text))
 	if _traits_enabled():
 		_store(_trait, _pending_lint_path, TraitCollision.check(_pending_lint_text))
+	if _shadow_enabled():
+		_store(_shadow, _pending_lint_path, ShadowLint.check(_pending_lint_text))
 	_pending_lint_path = ""
 	_pending_lint_text = ""
 
 ## Synchronous lint store (no debounce) — used by the project-wide scan, which lints many files
 ## back-to-back and can't share the single-pending debounce slot.
 func lint_now(abs_path: String, text: String) -> void:
-	if not _lint_enabled():
-		return
-	_store(_lint, abs_path, GdLinter.lint(text))
+	if _lint_enabled():
+		_store(_lint, abs_path, GdLinter.lint(text))
+	if _shadow_enabled():
+		_store(_shadow, abs_path, ShadowLint.check(text))
 
 func _lint_enabled() -> bool:
 	return Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.LINT_WARNINGS, true)
 
 func _traits_enabled() -> bool:
 	return Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.TRAITS_ENABLED, true)
+
+func _shadow_enabled() -> bool:
+	return Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.SHADOW_ERRORS, true)
 
 # --- Queries ----------------------------------------------------------------
 
@@ -87,6 +94,8 @@ func all_diagnostics() -> Array[Diagnostic]:
 		paths[path] = true
 	for path in _trait:
 		paths[path] = true
+	for path in _shadow:
+		paths[path] = true
 	var out: Array[Diagnostic] = []
 	for path in paths:
 		out.append_array(_merged(path))
@@ -98,6 +107,7 @@ func clear_file(file_path: String) -> void:
 	var had := _compiler.erase(file_path)
 	had = _lint.erase(file_path) or had
 	had = _trait.erase(file_path) or had
+	had = _shadow.erase(file_path) or had
 	if had:
 		file_diagnostics_changed.emit(file_path, [] as Array[Diagnostic])
 		_emit_totals()
@@ -110,6 +120,9 @@ func clear_lints() -> void:
 
 func clear_traits() -> void:
 	_clear_source(_trait)
+
+func clear_shadow() -> void:
+	_clear_source(_shadow)
 
 # --- Internals --------------------------------------------------------------
 
@@ -135,6 +148,8 @@ func _merged(file_path: String) -> Array[Diagnostic]:
 	for diag in _lint.get(file_path, []):
 		out.append(diag)
 	for diag in _trait.get(file_path, []):
+		out.append(diag)
+	for diag in _shadow.get(file_path, []):
 		out.append(diag)
 	return out
 

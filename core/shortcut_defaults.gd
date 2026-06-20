@@ -19,6 +19,9 @@ static func bindings() -> Dictionary[StringName, int]:
 	defaults[ShortcutActions.QUICK_FIX] = KEY_PERIOD | KEY_MASK_CTRL
 	defaults[ShortcutActions.SCAN_PROJECT] = KEY_B | KEY_MASK_CTRL | KEY_MASK_SHIFT
 	defaults[ShortcutActions.TOGGLE_DOCS] = KEY_HOME | KEY_MASK_ALT
+	# A key binding (rebindable here) in addition to the default double-tap-Ctrl gesture, which the
+	# packed-keycode model can't express (a lone modifier isn't a keycode+mods) — see EditorShell.
+	defaults[ShortcutActions.TOGGLE_COMMENT] = KEY_SLASH | KEY_MASK_CTRL
 	return defaults
 
 ## Actions in display order (drives the shortcuts list in the settings panel).
@@ -37,6 +40,7 @@ static func ordered_actions() -> Array[StringName]:
 		ShortcutActions.QUICK_FIX,
 		ShortcutActions.SCAN_PROJECT,
 		ShortcutActions.TOGGLE_DOCS,
+		ShortcutActions.TOGGLE_COMMENT,
 	]
 	return order
 
@@ -69,4 +73,6 @@ static func label_of(action: StringName) -> String:
 			return "Scan Project"
 		ShortcutActions.TOGGLE_DOCS:
 			return "Toggle Docs Panel"
+		ShortcutActions.TOGGLE_COMMENT:
+			return "Toggle Comment"
 	return String(action)

@@ -11,6 +11,9 @@ static func ids() -> Array[StringName]:
 		SyntaxColorStore.CAT_KEYWORD,
 		SyntaxColorStore.CAT_MEMBER,
 		SyntaxColorStore.CAT_NUMBER,
+		SyntaxColorStore.CAT_CONSTANT,
+		SyntaxColorStore.CAT_STRING,
+		SyntaxColorStore.CAT_STRING_NAME,
 		SyntaxColorStore.CAT_FUNCTION,
 		SyntaxColorStore.CAT_USER_CLASS,
 		SyntaxColorStore.CAT_ENUM,
@@ -24,12 +27,13 @@ static func ids() -> Array[StringName]:
 	return out
 
 const _LABELS: PackedStringArray = [
-	"Keywords", "Members", "Numbers", "Methods", "Classes", "Enums",
-	"Built-in types", "Numerics", "int type", "float type", "Traits", "String enums",
+	"Keywords", "Members", "Numbers", "Constants", "Strings", "StringNames", "Methods",
+	"Classes", "Enums", "Built-in types", "Numerics", "int type", "float type", "Traits", "String enums",
 ]
 
 const _EXAMPLES: PackedStringArray = [
-	"if, for, var…", "position, name…", "123, 4.5", "print, get_node…",
+	"if, for, var…", "position, name…", "123, 4.5", "MY_CONST, PI…",
+	"\"hello\"", "&\"hello\"", "print, get_node…",
 	"MyClass, Player…", "MyEnum, State…", "String, Vector2…", "int, float",
 	"int", "float", "Movable…", "Direction…",
 ]

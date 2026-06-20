@@ -22,6 +22,9 @@ const _DEPTH_COLORS: Array[Color] = [
 
 var _root_dir: String = ""
 var _show_hidden: bool = false
+# path → class colour resolver (set by the shell). A file declaring a class_name is tinted to its
+# class colour (matching the editor + tab swatches); a transparent result falls back to the depth colour.
+var _class_color_resolver := Callable()
 
 func _ready() -> void:
 	hide_root = true
@@ -96,12 +99,40 @@ func _gui_input(event: InputEvent) -> void:
 			file_requested.emit(path, Mode.SPLIT)  # open in a second group beside the active one
 			accept_event()
 
+## Supplies a `path -> Color` callback (transparent = no class). File rows that declare a class_name
+## tint to its class colour instead of the depth "rainbow" colour.
+func set_class_color_resolver(resolver: Callable) -> void:
+	_class_color_resolver = resolver
+
 func set_root(dir: String) -> void:
 	_root_dir = dir
 	_rebuild()
 
 func refresh() -> void:
 	_rebuild()
+
+## Re-applies row colours to the existing tree without a disk rebuild — preserves expand/scroll/
+## selection state. Use after a class colour or a file's class_name changed; structural changes
+## (add/remove/rename files) still go through refresh().
+func recolor() -> void:
+	var root := get_root()
+	if root != null:
+		_recolor_children(root, 0)
+
+func _recolor_children(parent: TreeItem, depth: int) -> void:
+	var color := _DEPTH_COLORS[depth % _DEPTH_COLORS.size()]
+	var hidden_paths := HiddenPathsStore.hidden_paths()
+	var child := parent.get_first_child()
+	while child != null:
+		var path := _path_of(child)
+		if path.is_empty():  # folder row — keep its depth colour, recurse into it
+			var dir_path := _dir_path_of(child)
+			var is_hidden := hidden_paths.has(dir_path)
+			child.set_custom_color(0, Color(color.r, color.g, color.b, 0.4) if is_hidden else color)
+			_recolor_children(child, depth + 1)
+		else:  # file leaf — re-resolve its class colour
+			child.set_custom_color(0, _leaf_color(path, color, hidden_paths.has(path)))
+		child = child.get_next()
 
 func root_dir() -> String:
 	return _root_dir
@@ -194,9 +225,19 @@ func _populate(parent: TreeItem, dir_path: String, depth: int) -> void:
 					var leaf := create_item(parent)
 					leaf.set_text(0, entry.get_basename())  # hide the redundant `.gd`
 					leaf.set_metadata(0, full)
-					leaf.set_custom_color(0, row_color)
+					leaf.set_custom_color(0, _leaf_color(full, color, is_hidden))
 		entry = dir.get_next()
 	dir.list_dir_end()
+
+## A file row's colour: its class colour when the file declares a class_name, else the depth "rainbow"
+## colour. Dimmed (alpha 0.4) when the path is user-hidden, matching the folder rows.
+func _leaf_color(path: String, depth_color: Color, is_hidden: bool) -> Color:
+	var base := depth_color
+	if _class_color_resolver.is_valid():
+		var class_color: Color = _class_color_resolver.call(path)
+		if class_color.a > 0.0:
+			base = class_color
+	return Color(base.r, base.g, base.b, 0.4) if is_hidden else base
 
 func _on_item_activated() -> void:  # double-click / Enter -> permanent tab
 	var selected := get_selected()

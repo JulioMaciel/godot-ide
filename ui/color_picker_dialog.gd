@@ -1,12 +1,17 @@
 class_name ColorPickerDialog
 extends PopupWindow
 ## Small dark modal wrapping a ColorPicker, used to pick a syntax-colour override. Presentation only:
-## emits `picked` on Apply; the shell stores it + rebuilds highlighters.
+## emits `preview` live as the colour changes (shell previews it on the editor), `picked` on Apply
+## (shell stores it), and `cancelled` on Cancel/close (shell rolls the live preview back).
 
 signal picked(color: Color)
+signal preview(color: Color)
+signal cancelled
 
 var _picker: ColorPicker
 var _prompt: Label
+# True once Apply committed, so the trailing hide() doesn't also fire `cancelled`.
+var _committed := false
 
 func _ready() -> void:
 	# wrap_controls would size the window to the ColorPicker's (large) minimum height, stretching the
@@ -16,6 +21,10 @@ func _ready() -> void:
 	wrap_controls = false
 	visible = false
 	close_requested.connect(hide)
+	# Funnel EVERY close route through one place: any hide that wasn't a committed Apply is a cancel.
+	# (The base PopupWindow closes on Esc by calling hide() directly, and clicking outside / the
+	# titlebar X also just hide — none of those would reach a Cancel-button handler, so hook the hide.)
+	visibility_changed.connect(_on_visibility_changed)
 
 	var background := ColorRect.new()
 	background.color = ThemeProvider.SURFACE
@@ -49,6 +58,7 @@ func _ready() -> void:
 	_picker = ColorPicker.new()
 	_picker.edit_alpha = false
 	_picker.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	_picker.color_changed.connect(_on_color_changed)
 	scroll.add_child(_picker)
 
 	var buttons := HBoxContainer.new()
@@ -65,8 +75,10 @@ func _ready() -> void:
 	buttons.add_child(apply)
 
 func open(title_text: String, prompt_text: String, initial: Color) -> void:
+	_committed = false
 	title = title_text
 	_prompt.text = prompt_text
+	# Assigning .color does not emit color_changed, so opening never fires a spurious preview.
 	_picker.color = initial
 	# Clamp to the app window so the dialog (and its Apply/Cancel row) can never spill past the bottom edge.
 	var bounds := get_tree().root.size
@@ -75,7 +87,18 @@ func open(title_text: String, prompt_text: String, initial: Color) -> void:
 	desired.y = clampi(desired.y, min_size.y, maxi(min_size.y, bounds.y - 24))
 	popup_centered(desired)
 
+func _on_color_changed(color: Color) -> void:
+	preview.emit(color)
+
 func _apply() -> void:
+	_committed = true
 	var color := _picker.color
 	hide()
 	picked.emit(color)
+
+## Any close that wasn't a committed Apply (Cancel button, Esc, titlebar X, click-outside) rolls the
+## live preview back. Becoming visible (the open()) is ignored.
+func _on_visibility_changed() -> void:
+	if visible or _committed:
+		return
+	cancelled.emit()

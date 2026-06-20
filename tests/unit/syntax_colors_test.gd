@@ -35,3 +35,35 @@ func test_global_category_colors() -> void:
 	assert_eq(SyntaxColors.keyword_color(), ThemeProvider.KEYWORD)
 	SyntaxColorStore.set_color(SyntaxColorStore.CAT_KEYWORD, Color(1, 0, 0))
 	assert_eq(SyntaxColors.keyword_color(), Color(1, 0, 0))
+
+
+func test_constant_color_default_and_override() -> void:
+	assert_eq(SyntaxColors.constant_color(), ThemeProvider.CONSTANT)
+	SyntaxColorStore.set_color(SyntaxColorStore.CAT_CONSTANT, Color(1, 0, 0))
+	assert_eq(SyntaxColors.constant_color(), Color(1, 0, 0))
+
+
+func test_string_vs_string_name_default_distinct() -> void:
+	assert_eq(SyntaxColors.string_color(), ThemeProvider.STRING)
+	assert_eq(SyntaxColors.string_name_color(), ThemeProvider.STRING_NAME)
+	assert_ne(SyntaxColors.string_color(), SyntaxColors.string_name_color())
+
+
+func test_string_name_color_override() -> void:
+	SyntaxColorStore.set_color(SyntaxColorStore.CAT_STRING_NAME, Color(1, 0, 0))
+	assert_eq(SyntaxColors.string_name_color(), Color(1, 0, 0))
+	assert_eq(SyntaxColors.string_color(), ThemeProvider.STRING)  # String untouched
+
+
+func test_has_user_override_false_by_default() -> void:
+	assert_false(SyntaxColors.has_user_override("Creature"))
+
+
+func test_has_user_override_false_for_category_only() -> void:
+	SyntaxColorStore.set_color(SyntaxColorStore.CAT_USER_CLASS, Color(0, 1, 0))
+	assert_false(SyntaxColors.has_user_override("Creature"))  # category isn't a per-name pick
+
+
+func test_has_user_override_true_for_per_name() -> void:
+	SyntaxColorStore.set_color(SyntaxColorStore.name_id("Creature"), Color(1, 0, 0))
+	assert_true(SyntaxColors.has_user_override("Creature"))

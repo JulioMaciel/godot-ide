@@ -26,10 +26,14 @@ const AUTO_SPACE := &"auto_space"
 const QUICK_SYMBOLS := &"quick_symbols"
 const INPUT_SHIFTING := &"input_shifting"
 const NEWLINE_SUGAR := &"newline_sugar"   # empty-line prefix auto-expands to a keyword (v→var …)
+const HIGHLIGHT_CURRENT_LINE := &"highlight_current_line"  # tint the line the caret sits on
+const LINE_COMMENT_BUTTON := &"line_comment_button"        # floating comment toggle on the focused line
+const DOUBLE_CTRL_COMMENT := &"double_ctrl_comment"        # double-tap Ctrl toggles the line/block comment
 const TRAITS_ENABLED := &"traits_enabled"
 const DIAGNOSTICS_ENABLED := &"diagnostics"
 const DIAGNOSTICS_EXE := &"diagnostics_exe"  # Godot binary for --check-only ("" -> this app's exe)
 const LINT_WARNINGS := &"lint_warnings"      # in-process style-rule warnings (the "yellow")
+const SHADOW_ERRORS := &"shadow_errors"      # shadowing Godot base-member/global names -> error
 
 # LSP keys
 const LSP_HOST := &"host"

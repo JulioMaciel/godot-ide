@@ -31,6 +31,18 @@ func test_symbol_at_returns_identifier_under_caret() -> void:
 	assert_eq(_engine.symbol_at("var health := 1", 0, 6), "health")
 
 
+func test_class_name_at_path_reflects_indexed_file() -> void:
+	_engine.refresh_file("res://creature.gd", "class_name Creature\nextends Node")
+	assert_eq(_engine.class_name_at_path("res://creature.gd"), "Creature")
+	assert_eq(_engine.class_name_at_path("res://plain.gd"), "")  # no class_name
+	assert_false(_engine.is_strenum_path("res://creature.gd"))
+
+
+func test_is_strenum_path_for_holder() -> void:
+	_engine.refresh_file("res://dir.gd", "class_name Direction\nconst all: Array[StringName] = [north]")
+	assert_true(_engine.is_strenum_path("res://dir.gd"))
+
+
 func test_classify_token_numeric_vs_builtin() -> void:
 	var empty := PackedStringArray()
 	assert_eq(_engine.classify_token("int", 0, 0, empty)["category"], CompletionEngine.TokenCategory.NUMERIC_TYPE)

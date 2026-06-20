@@ -30,3 +30,22 @@ func test_string_enum_holder_recognized() -> void:
 
 func test_unknown_class_path_is_empty() -> void:
 	assert_eq(_index.path_of("Nope"), "")
+
+
+func test_class_name_of_path_reverse_lookup() -> void:
+	_index.update_file("res://foo.gd", "class_name Foo\nextends Node")
+	assert_eq(_index.class_name_of_path("res://foo.gd"), "Foo")
+	assert_eq(_index.class_name_of_path("res://none.gd"), "")  # file declares no class
+
+
+func test_class_name_of_path_clears_when_class_removed() -> void:
+	_index.update_file("res://a.gd", "class_name A\nextends Node")
+	_index.update_file("res://a.gd", "extends Node")  # class_name removed on edit
+	assert_eq(_index.class_name_of_path("res://a.gd"), "")
+
+
+func test_is_strenum_for_holder() -> void:
+	_index.update_file("res://d.gd", "class_name Direction\nconst all: Array[StringName] = [north]")
+	_index.update_file("res://p.gd", "class_name Player\nextends Node")
+	assert_true(_index.is_strenum("Direction"))
+	assert_false(_index.is_strenum("Player"))

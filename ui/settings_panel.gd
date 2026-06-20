@@ -52,6 +52,9 @@ func _build() -> void:
 	_add_toggle(vbox, "Quick symbols (line start)", SettingsKeys.SECTION_EDITOR, SettingsKeys.QUICK_SYMBOLS, false)
 	_add_toggle(vbox, "Input shifting (&& ||)", SettingsKeys.SECTION_EDITOR, SettingsKeys.INPUT_SHIFTING, false)
 	_add_toggle(vbox, "New-line keyword sugar (v→var)", SettingsKeys.SECTION_EDITOR, SettingsKeys.NEWLINE_SUGAR, true)
+	_add_toggle(vbox, "Highlight current line", SettingsKeys.SECTION_EDITOR, SettingsKeys.HIGHLIGHT_CURRENT_LINE, true)
+	_add_toggle(vbox, "Line comment button", SettingsKeys.SECTION_EDITOR, SettingsKeys.LINE_COMMENT_BUTTON, true)
+	_add_toggle(vbox, "Double-Ctrl toggles comment", SettingsKeys.SECTION_EDITOR, SettingsKeys.DOUBLE_CTRL_COMMENT, true)
 	_add_toggle(vbox, "Traits (#t import + sync)", SettingsKeys.SECTION_EDITOR, SettingsKeys.TRAITS_ENABLED, true)
 	_add_number(vbox, "Font size", SettingsKeys.SECTION_EDITOR, SettingsKeys.FONT_SIZE, 15, 8, 40)
 	_add_number(vbox, "Tab size", SettingsKeys.SECTION_EDITOR, SettingsKeys.TAB_SIZE, 4, 1, 8)
@@ -59,6 +62,7 @@ func _build() -> void:
 	_add_header(vbox, "Diagnostics")
 	_add_toggle(vbox, "Live error checking", SettingsKeys.SECTION_EDITOR, SettingsKeys.DIAGNOSTICS_ENABLED, true)
 	_add_toggle(vbox, "Lint warnings (project rules)", SettingsKeys.SECTION_EDITOR, SettingsKeys.LINT_WARNINGS, true)
+	_add_toggle(vbox, "Shadowed Godot names (error)", SettingsKeys.SECTION_EDITOR, SettingsKeys.SHADOW_ERRORS, true)
 	_add_toggle(vbox, "Debug logging", SettingsKeys.SECTION_DEBUG, SettingsKeys.LOG_ENABLED, true)
 
 	_add_header(vbox, "Shortcuts")

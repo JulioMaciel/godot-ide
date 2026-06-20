@@ -13,8 +13,10 @@ const ACCENT := Color("ffc66d")
 # Syntax palette
 const KEYWORD := Color("cc7832")   # orange
 const TYPE := Color("56a8f5")      # light blue (class/type names)
-const STRING := Color("6a8759")    # green
-const NUMBER := Color("6cb6ff")    # bright blue (numbers / constants)
+const STRING := Color("6a8759")    # green (String literals)
+const STRING_NAME := Color("4ec9b0") # teal (StringName &"…" literals — distinct from String green)
+const NUMBER := Color("6cb6ff")    # bright blue (numbers)
+const CONSTANT := Color("8a9199")  # muted grey (const names — gray-ish, near but not the variable FG)
 const COMMENT := Color("808080")   # grey
 const FUNCTION := Color("ffc66d")  # gold (methods)
 const MEMBER := Color("d98fd6")    # vivid magenta (fields / enum members)

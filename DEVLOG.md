@@ -17,6 +17,105 @@ when in doubt, `CLAUDE.md` reflects the current standing decision.
 
 ---
 
+## 2026-06-20 — current-line highlight + line comment toggle (button, shortcut, double-Ctrl)
+
+IDE-style focused-line affordances, all customizable in the Settings panel.
+
+- **Current-line highlight.** `CodeEditorView._configure` now sets `highlight_current_line` from
+  `editor/highlight_current_line` (default on). The `current_line_color` override
+  (`ThemeProvider.CURRENT_LINE`) was already present; only the enable flag was missing.
+- **Comment toggle logic** = new pure helper `features/comment_toggle.gd` (`CommentToggle`, static,
+  no editor state → unit-tested in isolation). Operates on plain line strings: `is_commented`,
+  `comment_line` (inserts `# ` at the first non-whitespace col, indentation preserved),
+  `uncomment_line` (strips leading `#` + one optional space), `should_comment` (block direction:
+  comment if ANY non-blank line isn't commented, else uncomment), `toggle` (whole block as one unit,
+  blanks skipped when commenting), and `selection_range(has_sel, caret, from, to, to_col)` → the
+  inclusive `[first,last]` target (a col-0 selection tail drops its trailing line, editor-standard).
+- **The edit** lives in `CodeEditorView.toggle_comment()`: computes the range via
+  `CommentToggle.selection_range`, rewrites each line with `set_line` (suppressing the text signal),
+  re-selects the block / re-clamps the caret, then reports a normal edit (`text_edited`) so
+  tab-dirty/auto-save/lint react. Skips a fully read-only trait-mirror range (`_range_in_mirror`,
+  parallel to the existing `_caret_in_mirror` edit guard).
+- **The button** = new `ui/line_comment_gutter.gd` (`LineCommentGutter` extends `Button`, SRP: just
+  the affordance + placement + glyph). Created in `CodeEditorView._ready` and `attach`ed as a child
+  overlay; follows the focused line via `get_rect_at_line_column(line,0)` and tracks
+  `caret_changed`/`text_changed`/`resized`/the v-scrollbar `value_changed`. Pinned to the right edge
+  just inside the scrollbar (`size.x - width - vscroll.size.x - margin`); hides when the line scrolls
+  off-screen or the feature is off. Glyph is `#`, tinted dim (will comment) vs accent (will
+  uncomment) with a matching tooltip; `focus_mode = NONE` so clicking never steals editor focus. It
+  references **only** `CodeEdit`/`CommentToggle` (typed `_view: CodeEdit`), NOT `CodeEditorView`, to
+  avoid a cyclic `class_name` dependency. Emits `toggle_requested` upward → the view's
+  `toggle_comment`. Gated by `editor/line_comment_button`.
+- **Shortcuts.** New `ShortcutActions.TOGGLE_COMMENT`, default `Ctrl+/` (rebindable through the
+  existing capture UI). **Plus** a double-tap-Ctrl gesture (default), which the packed-keycode
+  registry can't express (a lone modifier isn't a keycode+mods) — so it's detected in
+  `EditorShell._detect_double_ctrl`: the second of two lone-Ctrl presses within 400 ms, where any
+  non-Ctrl key (incl. a real `Ctrl+<key>` combo) breaks the chord so existing shortcuts aren't eaten.
+  Gated by `editor/double_ctrl_comment`. Both paths call `_toggle_comment_active` → the active view.
+- **Settings panel** gained three Editor toggles (highlight current line / line comment button /
+  double-Ctrl). The shell's `_on_setting_changed` re-applies the two decoration toggles live across
+  all open views via `CodeEditorView.refresh_line_decorations()`.
+- **Tests:** `tests/unit/comment_toggle_test.gd` (pure logic — comment/uncomment/round-trip/block
+  direction/selection-range edges) and `tests/unit/code_editor_view_comment_test.gd` (node test:
+  single line + block selection + already-commented-block uncomment against a real CodeEdit buffer).
+
+## 2026-06-20 — class colours on tabs (swatch) + FileSystem rows
+
+Carry a file's `class_name` colour out of the editor into the tab strip and the file panel, so a
+class reads with the same colour everywhere.
+
+- **File panel** (`ProjectFileTree`, a `Tree`): file rows now tint to their class colour instead of
+  the depth "rainbow" colour when the file declares a `class_name`. Injected resolver
+  `set_class_color_resolver(path -> Color)` (transparent = no class); `_leaf_color()` picks class vs
+  depth colour (hidden rows still dim to alpha 0.4). Added `recolor()` — re-tints existing items in
+  place (no disk rebuild, preserves expand/scroll) for the frequent paths; structural changes still
+  use `refresh()`.
+- **Tabs** (`TabStrip`): **GOTCHA — `TabBar` has no per-tab font-colour API** (verified: only
+  `set_tab_icon`/`set_tab_title`/… — no colour setter). So the class colour shows as a small square
+  **swatch icon** via `set_tab_icon` (10px `ImageTexture`, cached by colour in a static dict;
+  `Dictionary[Color, ImageTexture]` keys are fine). `set_color_resolver` + `_apply_color_icon`
+  (no class_name -> no icon) + `refresh_icons()`.
+- **Plumbing:** `ProjectClassIndex` gained an O(1) reverse map `_name_by_path` →
+  `class_name_of_path()` + `is_strenum()`, exposed as `CompletionEngine.class_name_at_path()` /
+  `is_strenum_path()`. Shell `_class_color_for_path()` mirrors the highlighter (strenum holders →
+  `strenum_color`, else `user_class_color`, honouring per-name overrides) and is wired into both the
+  tree (at creation) and every group's tab strip (`_register_group`). Refresh split:
+  `_recolor_class_ui()` (in place — used on save/autosave + live colour preview; never rebuilds the
+  tree mid-typing) vs `_refresh_class_colors()` (full tree rebuild — only on reindex/structural
+  change). `_on_folder_selected` reordered to build the class index **before** populating the tree so
+  rows resolve their colour on the first pass.
+
+Tests added: `ProjectClassIndex` reverse lookup/strenum, engine pass-throughs, and node suites
+`tab_strip_test` / `project_file_tree_test` (swatch presence + row tinting + in-place recolor). Full
+suite 249 green; EXE rebuilt.
+
+---
+
+## 2026-06-20 — distinct colours for const names + String vs StringName literals
+
+Two syntax-colour distinctions the highlighter previously collapsed:
+
+- **Const names** were drawn with `number_color` (bright blue `NUMBER 6cb6ff`),
+  making them read like numeric literals. Now they use a dedicated, gray-ish
+  `ThemeProvider.CONSTANT 8a9199` — near the variable-name text colour
+  (`FG a9b7c6`) but desaturated/dimmer so consts and locals are still tellable
+  apart. Wired through `SyntaxColors.constant_color()` (new `CAT_CONSTANT`
+  category) in `gdscript_highlighter_factory._color_document_symbols`.
+- **String vs StringName literals** both used `ThemeProvider.STRING` (green), so a
+  `&"…"` and a `"…"` looked identical. StringName literals now get their own
+  `ThemeProvider.STRING_NAME 4ec9b0` (teal); plain Strings keep the green. The
+  four `add_color_region` calls split into `string_color()` (`"`/`'`) and
+  `string_name_color()` (`&"`/`&'`), each backed by a new category (`CAT_STRING`,
+  `CAT_STRING_NAME`).
+
+All three new categories are user-customisable: added to `SyntaxColorCatalog`
+(ids/labels/examples) so they appear in the right-click **Editor colours** submenu
+and flow through the existing colour-picker + per-category override cascade. Tests
+added to `syntax_colors_test.gd` and `syntax_color_catalog_test.gd`; full suite 239
+green; EXE rebuilt.
+
+---
+
 ## 2026-06-14 — MVP scaffold (editing shell + LSP autocomplete)
 
 Architecture confirmed: **standalone** Godot 4.6 app; code intelligence from
@@ -1406,3 +1505,95 @@ reached the export step before failing solely on the missing templates.
 **Token cost note (the user's actual question):** adding an export step per change is negligible in
 tokens — it's one shell command whose output is a handful of progress lines; cost does not scale
 with project disk size or EXE size. The real cost is wall-clock (seconds) and disk.
+
+## 2026-06-20 — New app icon + Windows .exe icon
+
+Replaced the default Godot robot `icon.svg` with a custom dark IDE badge (multi-tab strip,
+syntax-highlighted code lines, glowing caret, status-bar accent) — mirrors the app's own layout
+(tabs → code → status bar), unmistakably not the Godot bot. `config/icon` already points at it,
+so it's the window/taskbar icon.
+
+For the **Explorer .exe thumbnail** (a separate slot from the in-app icon): generated a
+multi-resolution `icon.ico` (16/32/48/64/128/256) and wired it into `export_presets.cfg`
+(`application/icon` + `application/console_wrapper_icon` = `res://icon.ico`). Verified embedded via
+`[System.Drawing.Icon]::ExtractAssociatedIcon` on the built exe.
+
+**Regenerate `icon.ico` after editing `icon.svg`:** render the SVG to PNGs at the six sizes with a
+throwaway `SceneTree` script (`load("res://icon.svg").get_image()` → `resize` → `save_png`), then
+pack them into an ICO with Python stdlib `struct` (ICONDIR + 16-byte ICONDIRENTRY per image, PNG
+bytes appended; width/height byte = size, 0 for 256, planes=1, bitcount=32). No ImageMagick/Pillow
+needed.
+
+## 2026-06-20 — Shadowed-name lint (Godot members/globals → ERROR)
+
+New filter requested by the user: declaring an identifier whose name collides with a Godot built-in
+is, in stock Godot, only a *warning* (`SHADOWED_VARIABLE_BASE_CLASS` / `SHADOWED_GLOBAL_IDENTIFIER`,
+and those aren't even reachable headless). We now surface it as an **ERROR**.
+
+New focused class `features/shadow_lint.gd` (`ShadowLint`, SRP — not folded into `GdLinter`, which
+is text-only/no-ClassDB). `ShadowLint.check(text) -> Array[Diagnostic]`, pure + stateless aside from
+a per-base ClassDB name cache. It:
+- reads the base via `DocumentScanner.extends_base` (empty ⇒ `RefCounted`);
+- builds the shadow set = base-class members incl. inherited (`ClassDbIndex.members_of(base)`, using
+  `item.text` for the name) **+** globals (`GdScriptLexicon.GLOBAL_FUNCTIONS/GLOBAL_CONSTANTS/
+  BUILTIN_TYPES` + every `ClassDB.get_class_list()` engine class name);
+- scans masked lines (`GdCodeMask.code_only`) for three binding forms — `var`/`const` decls, `func`
+  parameters, and `for` loop vars — and flags any name in the set. Base-class hits report the
+  `'name' shadows a '<Base>' member` message; global hits report `shadows a built-in Godot name`.
+- Params are split on **top-level** commas only (`_split_top_level` tracks `()[]{}` depth) so a
+  default like `origin := Vector2(1, 2)` isn't mis-parsed; each param name is its leading ident.
+
+Limitation (documented in-class): when the script `extends` a *user* `class_name` or a path (not a
+ClassDB class), only globals are checked — engine members inherited through the user chain aren't
+resolved (would need `ProjectClassIndex` recursion). The common `extends Node/Control/Node2D/…`
+cases are fully covered.
+
+Wiring: new setting `editor/shadow_errors` (`SettingsKeys.SHADOW_ERRORS`, default on) + a
+"Shadowed Godot names (error)" toggle in the Diagnostics section of the settings panel.
+`DiagnosticsController` gains a 4th merged source `_shadow` (alongside compiler/lint/trait): run in
+`_run_pending_lint` and `lint_now` (gated by `_shadow_enabled()`), threaded through
+`all_diagnostics`/`clear_file`/`_merged`, with `clear_shadow()`. `editor_shell._on_setting_changed`
+re-lints or clears on live toggle. Tests: `tests/unit/shadow_lint_test.gd` (8 cases — base member,
+non-member clean, global function, param, comma-default, for-loop, no-extends/RefCounted default,
+comment/string masking). Full suite 227 green; EXE rebuilt.
+
+---
+
+## 2026-06-20 — Live syntax-colour preview in the colour picker
+
+The colour picker now previews the chosen colour **live on the editor** as the user
+drags, and rolls back if they Cancel / press Esc / close the window (only Apply commits).
+
+Mechanism — a transient, **non-persisted** preview layer added inside `SyntaxColorStore`
+(the single owner of override state, so SRP holds): a static `_preview_id`/`_preview_color`
+pair set via `set_preview(id, color)` / cleared via `clear_preview()`. `has()` and
+`color_of()` report the preview for that one id exactly as a real override would, so the
+**entire existing resolution cascade** (`SyntaxColors`) and `_rebuild_highlighters()` preview
+it with no other change and **no disk writes** during the drag. Rollback is free — Settings
+was never touched, so clearing the preview repaints back to the persisted colours.
+
+`ui/color_picker_dialog.gd`: `ColorPicker.color_changed` → new `preview(color)` signal;
+new `cancelled` signal fired by `_cancel()` (wired to the Cancel button + `close_requested`).
+A `_committed` flag set in `_apply()` stops the trailing `hide()` from also firing `cancelled`.
+Opening resets `_committed`; assigning `_picker.color` doesn't emit `color_changed`, so open
+never fires a spurious preview.
+
+`main/editor_shell.gd` wires the three signals: `_on_color_preview` stages
+`SyntaxColorStore.set_preview` + rebuilds; `_on_color_picked` clears the preview then writes the
+real override (as before); `_on_color_cancelled` clears the preview + rebuilds (rollback). Both
+terminal handlers reset `_pending_color_id`.
+
+Tests: 4 new cases in `tests/unit/syntax_color_store_test.gd` (preview reports as override,
+preview doesn't persist, clear rolls back to the persisted colour, preview only affects its own
+id) + an `after_test()` that clears the static preview so it can't leak between tests. Full suite
+231 green; parse clean; EXE rebuilt.
+
+**Fix (same day):** the live rollback only worked from the titlebar X. The base `PopupWindow`
+closes on **Esc** by calling `hide()` directly, and the Cancel button / click-outside also just
+hide — none reached the old `_cancel()` handler, so those close routes left the preview painted
+on screen (though Settings was never written, so a restart still showed the original — the tell).
+Fix: stop intercepting individual close routes and hook `visibility_changed` instead — any hide
+that wasn't a committed Apply (`_committed`, set in `_apply()`) emits `cancelled`. `visible = false`
+is set in `_ready()` *before* connecting the handler, so initial hide doesn't fire it. New suite
+`tests/unit/color_picker_dialog_test.gd` (4 cases: preview on change, cancelled on hide, picked-not-
+cancelled on apply, no cancel on open). Suite 235 green.

@@ -13,7 +13,10 @@ const CAT_TRAIT := &"cat:trait"           # all trait names
 const CAT_STRENUM := &"cat:strenum"       # all string-enum holders
 const CAT_KEYWORD := &"cat:keyword"       # all language keywords
 const CAT_MEMBER := &"cat:member"         # member/field access + enum values
-const CAT_NUMBER := &"cat:number"         # numeric/constant literals
+const CAT_NUMBER := &"cat:number"         # numeric literals
+const CAT_CONSTANT := &"cat:constant"     # const names (gray-ish)
+const CAT_STRING := &"cat:string"         # String literals ("…")
+const CAT_STRING_NAME := &"cat:string_name" # StringName literals (&"…")
 const CAT_FUNCTION := &"cat:function"     # method calls
 
 static func type_id(name: String) -> StringName:
@@ -22,10 +25,31 @@ static func type_id(name: String) -> StringName:
 static func name_id(name: String) -> StringName:
 	return StringName(PREFIX_NAME + name)
 
+# Transient, non-persisted preview override (live colour-picker preview). A single id→colour layer
+# sitting on top of Settings: while set, has()/color_of() report it for that id exactly as a real
+# override would, so the whole resolution cascade + highlighters preview it without touching disk.
+# Cleared on Apply (which writes the real override) or Cancel (rollback — Settings was never touched).
+static var _preview_id: StringName = &""
+static var _preview_color: Color = Color.WHITE
+
+static func set_preview(id: StringName, color: Color) -> void:
+	_preview_id = id
+	_preview_color = color
+
+static func clear_preview() -> void:
+	_preview_id = &""
+
+static func _is_previewing(id: StringName) -> bool:
+	return not _preview_id.is_empty() and id == _preview_id
+
 static func has(id: StringName) -> bool:
+	if _is_previewing(id):
+		return true
 	return not Settings.get_string(SettingsKeys.SECTION_SYNTAX_COLORS, id, "").is_empty()
 
 static func color_of(id: StringName) -> Color:
+	if _is_previewing(id):
+		return _preview_color
 	return Color.html(Settings.get_string(SettingsKeys.SECTION_SYNTAX_COLORS, id, "ffffff"))
 
 static func set_color(id: StringName, color: Color) -> void:

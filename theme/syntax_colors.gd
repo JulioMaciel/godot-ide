@@ -53,6 +53,12 @@ static func strenum_color(name: String) -> Color:
 		return SyntaxColorStore.color_of(SyntaxColorStore.CAT_STRENUM)
 	return ThemeProvider.TYPE
 
+## Whether `name` (a class/enum/trait/strenum) has an explicit per-name colour override, as opposed
+## to inheriting a category override or the ThemeProvider default. Drives UI cues that should only
+## light up for a colour the user picked specifically for this name (e.g. the tab swatch icon).
+static func has_user_override(name: String) -> bool:
+	return SyntaxColorStore.has(SyntaxColorStore.name_id(name))
+
 # --- Global categories (no per-name targets) --------------------------------
 
 static func keyword_color() -> Color:
@@ -63,6 +69,15 @@ static func member_color() -> Color:
 
 static func number_color() -> Color:
 	return _category(SyntaxColorStore.CAT_NUMBER, ThemeProvider.NUMBER)
+
+static func constant_color() -> Color:
+	return _category(SyntaxColorStore.CAT_CONSTANT, ThemeProvider.CONSTANT)
+
+static func string_color() -> Color:
+	return _category(SyntaxColorStore.CAT_STRING, ThemeProvider.STRING)
+
+static func string_name_color() -> Color:
+	return _category(SyntaxColorStore.CAT_STRING_NAME, ThemeProvider.STRING_NAME)
 
 static func function_color() -> Color:
 	return _category(SyntaxColorStore.CAT_FUNCTION, ThemeProvider.FUNCTION)

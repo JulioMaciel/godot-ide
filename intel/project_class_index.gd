@@ -4,11 +4,13 @@ extends RefCounted
 ## to its source file and base type. Built once when a project is opened.
 
 var _path_by_name: Dictionary[String, String] = {}
+var _name_by_path: Dictionary[String, String] = {}  # reverse of _path_by_name (O(1) path → class_name)
 var _base_by_name: Dictionary[String, String] = {}
 var _strenum: Dictionary[String, bool] = {}     # class names that are string-enum holders
 
 func build(root_dir: String) -> void:
 	_path_by_name.clear()
+	_name_by_path.clear()
 	_base_by_name.clear()
 	_strenum.clear()
 	if not root_dir.is_empty() and DirAccess.dir_exists_absolute(root_dir):
@@ -31,6 +33,15 @@ func path_of(class_name_str: String) -> String:
 	var path: String = _path_by_name.get(class_name_str, "")
 	return path
 
+## The global class declared in `path`, or "" when the file declares none (reverse of path_of()).
+func class_name_of_path(path: String) -> String:
+	var declared: String = _name_by_path.get(path, "")
+	return declared
+
+## True when `class_name_str` is a generated string-enum holder.
+func is_strenum(class_name_str: String) -> bool:
+	return _strenum.has(class_name_str)
+
 func base_of(class_name_str: String) -> String:
 	var base: String = _base_by_name.get(class_name_str, "")
 	return base
@@ -46,9 +57,11 @@ func update_file(path: String, text: String) -> void:
 		_path_by_name.erase(name_str)
 		_base_by_name.erase(name_str)
 		_strenum.erase(name_str)
+	_name_by_path.erase(path)
 	var declared := DocumentScanner.declared_class_name(text)
 	if not declared.is_empty():
 		_path_by_name[declared] = path
+		_name_by_path[path] = declared
 		_base_by_name[declared] = DocumentScanner.extends_base(text)
 		if DocumentScanner.is_string_enum_holder(text):
 			_strenum[declared] = true
@@ -79,6 +92,7 @@ func _scan_file(path: String) -> void:
 	if declared.is_empty():
 		return
 	_path_by_name[declared] = path
+	_name_by_path[path] = declared
 	_base_by_name[declared] = DocumentScanner.extends_base(text)
 	if DocumentScanner.is_string_enum_holder(text):
 		_strenum[declared] = true

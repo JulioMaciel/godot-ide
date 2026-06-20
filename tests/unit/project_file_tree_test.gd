@@ -1,0 +1,60 @@
+extends "res://tests/framework/node_test_case.gd"
+## Covers ProjectFileTree's class-colour row tinting: a file declaring a class_name takes its class
+## colour; files without one keep the depth "rainbow" colour. Uses a throwaway user:// tree on disk.
+
+const ROOT := "user://gdide_filetree_color_test"
+var _tree: ProjectFileTree
+
+
+func before_test() -> void:
+	super.before_test()
+	_rmtree(ROOT)  # clean any leftovers from a crashed run
+	DirAccess.make_dir_recursive_absolute(ROOT)
+	_write(ROOT + "/creature.gd", "class_name Creature\nextends Node")
+	_write(ROOT + "/plain.gd", "extends Node")
+	_tree = ProjectFileTree.new()
+	_mount(_tree)
+
+
+func after_test() -> void:
+	_rmtree(ROOT)
+	super.after_test()
+
+
+func test_class_file_row_uses_class_colour() -> void:
+	var class_colour := Color(0.2, 0.6, 1.0)
+	_tree.set_class_color_resolver(func(path: String) -> Color:
+		return class_colour if path.get_file() == "creature.gd" else Color(0, 0, 0, 0))
+	_tree.set_root(ROOT)
+	var creature := _find_leaf("creature")
+	var plain := _find_leaf("plain")
+	assert_not_null(creature)
+	assert_not_null(plain)
+	assert_eq(creature.get_custom_color(0), class_colour)
+	assert_ne(plain.get_custom_color(0), class_colour)  # falls back to the depth "rainbow" colour
+
+
+func test_recolor_reapplies_without_rebuild() -> void:
+	var first := Color(0.2, 0.6, 1.0)
+	var second := Color(0.9, 0.3, 0.1)
+	# member flag swap not needed — return a different colour by reading the store-like closure value.
+	_tree.set_class_color_resolver(func(path: String) -> Color:
+		return first if path.get_file() == "creature.gd" else Color(0, 0, 0, 0))
+	_tree.set_root(ROOT)
+	assert_eq(_find_leaf("creature").get_custom_color(0), first)
+	_tree.set_class_color_resolver(func(path: String) -> Color:
+		return second if path.get_file() == "creature.gd" else Color(0, 0, 0, 0))
+	_tree.recolor()
+	assert_eq(_find_leaf("creature").get_custom_color(0), second)
+
+
+func _find_leaf(basename: String) -> TreeItem:
+	var root := _tree.get_root()
+	if root == null:
+		return null
+	var child := root.get_first_child()
+	while child != null:
+		if child.get_text(0) == basename:
+			return child
+		child = child.get_next()
+	return null

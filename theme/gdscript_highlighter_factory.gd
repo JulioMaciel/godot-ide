@@ -47,11 +47,14 @@ static func create(doc_text: String = "", project_classes: PackedStringArray = P
 	# Color regions take precedence over keywords (strings/comments win).
 	# StringName literals (&"...") have their own start key so the `&` is included in the
 	# string-colored span — it only matches when immediately followed by a quote, so a bare
-	# `&` (bitwise-and) still falls through to symbol_color.
-	highlighter.add_color_region("&\"", "\"", ThemeProvider.STRING)
-	highlighter.add_color_region("&'", "'", ThemeProvider.STRING)
-	highlighter.add_color_region("\"", "\"", ThemeProvider.STRING)
-	highlighter.add_color_region("'", "'", ThemeProvider.STRING)
+	# `&` (bitwise-and) still falls through to symbol_color. StringName literals get their own
+	# colour, distinct from plain String literals.
+	var string_color := SyntaxColors.string_color()
+	var string_name_color := SyntaxColors.string_name_color()
+	highlighter.add_color_region("&\"", "\"", string_name_color)
+	highlighter.add_color_region("&'", "'", string_name_color)
+	highlighter.add_color_region("\"", "\"", string_color)
+	highlighter.add_color_region("'", "'", string_color)
 	highlighter.add_color_region("#", "", ThemeProvider.COMMENT, true)
 	return highlighter
 
@@ -59,7 +62,7 @@ static func _color_document_symbols(highlighter: CodeHighlighter, doc_text: Stri
 	if doc_text.is_empty():
 		return
 	var member_color := SyntaxColors.member_color()
-	var number_color := SyntaxColors.number_color()
+	var constant_color := SyntaxColors.constant_color()
 	var enums := DocumentScanner.enum_values(doc_text)
 	for enum_name in enums:
 		highlighter.add_keyword_color(enum_name, SyntaxColors.enum_color(enum_name))
@@ -67,4 +70,4 @@ static func _color_document_symbols(highlighter: CodeHighlighter, doc_text: Stri
 			highlighter.add_keyword_color(value, member_color)
 	for item in DocumentScanner.local_symbols(doc_text):
 		if item.kind == CompletionItem.Kind.CONSTANT:
-			highlighter.add_keyword_color(item.text, number_color)
+			highlighter.add_keyword_color(item.text, constant_color)
