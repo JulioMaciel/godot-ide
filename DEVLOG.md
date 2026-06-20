@@ -1780,3 +1780,30 @@ freshly written (`LastWriteTime -ge` a timestamp taken before the call) AND
 had already proven unreliable once today. Verified: 3 consecutive clean builds all
 correctly reported OK, and a deliberately-invalid preset name still correctly
 reported FAILED with the real Godot error surfaced from the log.
+
+## 2026-06-20 — Reopen Closed Tab (`Ctrl+Shift+T`)
+
+Added the close/reopen shortcut pair common to other IDEs and browsers, alongside the existing
+`Ctrl+W` close (`ShortcutActions.CLOSE_TAB`). New `ShortcutActions.REOPEN_CLOSED_TAB`, default
+`Ctrl+Shift+T` (matches VSCode/Chrome; no collision with existing defaults).
+
+New `features/closed_tabs_history.gd` (`ClosedTabsHistory`, `RefCounted`, pure logic, SRP-isolated
+from the shell) is a bounded (50-entry) LIFO stack of `{path, caret}`. `record()` bumps an
+already-tracked path to the most-recent slot instead of duplicating it; `pop_next(is_open:
+Callable)` walks back-to-front and discards (without returning) any path the caller reports as
+still open elsewhere, so repeated presses skip tabs that got reopened some other way.
+
+`EditorShell._record_closed(path)` is called at every *user-initiated* close site — `_close_active`
+(`Ctrl+W`), `_on_tab_close_requested` (x-button/middle-click), and the tab context menu's
+Close/Close Others/Close Right/Close All — capturing the path's last `_carets` entry just before
+`store.close()` erases it (`_on_document_closed` clears `_carets[path]` synchronously). Deliberately
+**not** recorded: `_move_doc` (dragging a tab to another split — the doc isn't closed, just
+relocated to a different `EditorGroup`) and `_open_preview`'s preview-tab replacement (single-click
+swapping the one reusable preview tab is an implementation detail, not a user "close"). Recording
+both of those would silently mis-fire Reopen on ordinary split/preview workflows.
+
+`_reopen_closed_tab()` (dispatched from `REOPEN_CLOSED_TAB`) pops the next closed-and-not-open path
+via `_tree.has_path`, reopens it through the existing `_open_path` into `_active_group`, and restores
+the caret saved at close time. New suite `tests/unit/closed_tabs_history_test.gd` (7 cases: LIFO
+pop order, skip-already-open, caret round-trip, re-close bump-to-front, forget, and the 50-entry cap
+evicting the oldest). Full suite (319 cases) green; parse clean; EXE rebuilt.
