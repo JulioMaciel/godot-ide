@@ -24,8 +24,9 @@ Project knowledge is split across three in-repo, version-controlled files:
 
 # Git workflow
 
-- **Never create branches in this project.** Work directly on `master`.
-- **Never commit.** Do not run `git commit` (or push) — the user always commits changes manually. Leave edits in the working tree for them to review and commit.
+- **Never create branches in this project.** Work directly on `main`.
+- **Auto-commit to `main` once the full pipeline is green.** After parse check → tests → build EXE all pass (per the "order of operations" rule below), commit the change with a concise message describing what changed and why. Do not commit a red/broken state — fix first, or tell the user the change wasn't committed.
+- **Never push.** Do not run `git push` — the user always pushes to the remote manually.
 
 ---
 
@@ -183,6 +184,7 @@ Standalone Godot 4.6 app; **pure GDScript**; code intelligence is our **own in-p
 - `--script` runs do NOT register autoload globals (`Settings`) — any class referencing an autoload fails to compile there. Verify autoload-dependent code via a normal scene run (`exe --path <proj> res://scene.tscn`), not `--script`.
 - A headless run that "hangs" is usually a scene whose root **script failed to load** → `_ready` never runs → nothing calls `quit()`. Suspect a parse error (check stderr) before suspecting deadlock.
 - Verify rendering by snapshotting a real frame: `get_viewport().get_texture().get_image().save_png(...)`.
+- **In this tool's non-interactive PowerShell, a bare `& nativeExe ...` call is unreliable** — it has silently no-op'ed (zero output, `$LASTEXITCODE` unset, output file untouched, no visible error) on a command that works fine run directly. `build_exe.ps1` invokes Godot via `Start-Process -PassThru -Wait` with explicit `-RedirectStandardOutput`/`-RedirectStandardError` file paths instead, which reliably returns `.ExitCode`. Prefer that pattern for any new script that shells out to a native exe here. (See `DEVLOG.md` 2026-06-20, "Fix: unreliable `build_exe.ps1` success/failure reporting".)
 
 **GDScript / typing**
 - `editor_shell.gd` has **no `class_name`**, so a var typed `Control` makes every `shell._x` access a `Variant` → `var d := shell._x.foo()` is a parse error (`:=` on Variant). Use explicit `var d: T = …`.

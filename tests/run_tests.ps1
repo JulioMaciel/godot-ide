@@ -27,10 +27,20 @@ if (-not (Test-Path $godot)) {
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $scene = "res://tests/test_main.tscn"
 
+# Invoked via Start-Process (not the `&` call operator): under this tool's
+# non-interactive PowerShell, a bare `&` native-process call has silently
+# no-op'ed (zero output, $LASTEXITCODE unset) -- see build_exe.ps1 / CLAUDE.md
+# for the same issue and fix. Start-Process with explicit redirection is reliable.
+$godotArgs = @("--headless", "--path", $projectRoot, $scene)
 # Everything after `--` is forwarded to the runner via OS.get_cmdline_user_args().
 if ($Filter) {
-	& $godot --headless --path $projectRoot $scene -- $Filter
-} else {
-	& $godot --headless --path $projectRoot $scene
+	$godotArgs += @("--", $Filter)
 }
-exit $LASTEXITCODE
+$stdoutLog = Join-Path $projectRoot "build\test_stdout.log"
+$stderrLog = Join-Path $projectRoot "build\test_stderr.log"
+New-Item -ItemType Directory -Force -Path (Join-Path $projectRoot "build") | Out-Null
+$proc = Start-Process -FilePath $godot -ArgumentList $godotArgs -NoNewWindow -PassThru -Wait `
+	-RedirectStandardOutput $stdoutLog -RedirectStandardError $stderrLog
+Get-Content $stdoutLog -ErrorAction SilentlyContinue | Write-Host
+Get-Content $stderrLog -ErrorAction SilentlyContinue | Write-Host
+exit $proc.ExitCode

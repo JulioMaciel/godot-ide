@@ -1633,3 +1633,31 @@ that wasn't a committed Apply (`_committed`, set in `_apply()`) emits `cancelled
 is set in `_ready()` *before* connecting the handler, so initial hide doesn't fire it. New suite
 `tests/unit/color_picker_dialog_test.gd` (4 cases: preview on change, cancelled on hide, picked-not-
 cancelled on apply, no cancel on open). Suite 235 green.
+
+## 2026-06-20 — Fix: unreliable `build_exe.ps1` success/failure reporting
+
+The build script's "Export FAILED" message was firing on builds that had actually
+succeeded — a recurring false alarm every time an agent built the app. Root-caused
+two separate, compounding bugs in this tool's non-interactive PowerShell execution
+of native processes (neither is a problem in an interactive shell):
+
+1. **Argument splitting on embedded spaces.** The preset name `"Windows Desktop"`
+   (in `export_presets.cfg`'s `[preset.0] name=`) was intermittently delivered to
+   Godot as two separate argv entries (`Windows` + `Desktop`), so Godot rejected it
+   with `Invalid export preset name: Windows.` and aborted — a real failure, not a
+   misreport. Fixed by renaming the preset to `"Windows"` (no space); `platform=`
+   stays `"Windows Desktop"` (Godot's own platform id, unrelated to the CLI arg).
+2. **Bare `&` native-process calls are unreliable here.** Even with the space fixed,
+   `& $godot --headless --export-release ...` would sometimes silently no-op:
+   zero stdout/stderr captured, `$LASTEXITCODE` left unset, output file untouched
+   — with no exception or error visible. Switched to `Start-Process -PassThru -Wait`
+   with explicit `-RedirectStandardOutput`/`-RedirectStandardError` file paths
+   (under `build/export_stdout.log` / `export_stderr.log`, gitignored), which gives
+   a reliable `.ExitCode` and never lost output across ~6 trial runs.
+
+`build_exe.ps1` now treats `$proc.ExitCode -eq 0` AND the output file being
+freshly written (`LastWriteTime -ge` a timestamp taken before the call) AND
+`> 10MB` as the success condition — belt-and-suspenders, but the exit code alone
+had already proven unreliable once today. Verified: 3 consecutive clean builds all
+correctly reported OK, and a deliberately-invalid preset name still correctly
+reported FAILED with the real Godot error surfaced from the log.
