@@ -60,6 +60,8 @@ var _rename_project: bool = false
 var _session := SessionStore.new()
 var _carets: Dictionary[String, Vector2i] = {}
 var _closed_tabs := ClosedTabsHistory.new()
+var _nav_history := NavigationHistory.new()
+var _navigating_history: bool = false  # true while jumping via Navigate Back/Forward — suppresses re-marking
 var _restoring: bool = false
 # Timestamp of the last lone-Ctrl tap, for the double-tap-Ctrl comment gesture (0 = no pending tap).
 var _last_ctrl_tap_ms: int = 0
@@ -529,6 +531,7 @@ func _on_document_closed(path: String, group: EditorGroup) -> void:
 			_set_active_group(_tree.any_group())
 
 func _on_active_changed(doc: EditorDocument, group: EditorGroup) -> void:
+	_mark_navigation_from(group.active_view)
 	if group.active_view != null:
 		group.active_view.visible = false
 		group.active_view = null
@@ -556,6 +559,18 @@ func _on_active_changed(doc: EditorDocument, group: EditorGroup) -> void:
 
 func _on_tab_activated(path: String, group: EditorGroup) -> void:
 	group.store.set_active(path)
+
+## Records the position being left for Navigate Back, given the view that was active just before an
+## active-document change (null/doc-page-safe). Skipped during session restore (no real navigation
+## happened) and while a Navigate Back/Forward jump is itself in flight (would re-mark the spot we're
+## jumping away from, corrupting the opposite stack).
+func _mark_navigation_from(view: CodeEditorView) -> void:
+	if _restoring or _navigating_history or view == null or view.document == null:
+		return
+	var path := view.document.path
+	if _is_doc_path(path):
+		return
+	_nav_history.mark(path, _carets.get(path, Vector2i.ZERO))
 
 func _create_view(doc: EditorDocument, group: EditorGroup) -> CodeEditorView:
 	var view := CodeEditorView.new()
@@ -1275,6 +1290,10 @@ func _dispatch_shortcut(action: StringName) -> void:
 			_toggle_docs()
 		ShortcutActions.TOGGLE_COMMENT:
 			_toggle_comment_active()
+		ShortcutActions.NAVIGATE_BACK:
+			_jump_to_history(_nav_history.back)
+		ShortcutActions.NAVIGATE_FORWARD:
+			_jump_to_history(_nav_history.forward)
 
 ## Returns true on the second of two quick lone-Ctrl taps (the double-Ctrl comment gesture). Any
 ## non-Ctrl key — including a Ctrl+<key> combo — breaks the chord so real shortcuts aren't eaten.
@@ -1529,6 +1548,12 @@ func _write_file(path: String, text: String) -> void:
 
 ## Opens (or focuses) `path` and places the caret at `line` (used by F12 + project search).
 func _focus_location(path: String, line: int) -> void:
+	# A same-file jump never fires active_document_changed (the doc is already active), so
+	# _mark_navigation_from never runs for it — mark it here instead. A cross-file jump is left to
+	# _on_active_changed (via _open_new_tab/_focus_path below) so it isn't marked twice.
+	if _active_group.active_view != null and _active_group.active_view.document != null \
+			and _active_group.active_view.document.path == path:
+		_mark_navigation_from(_active_group.active_view)
 	if not _tree.has_path(path):
 		_open_new_tab(path)
 	else:
@@ -1540,6 +1565,31 @@ func _focus_location(path: String, line: int) -> void:
 		view.center_viewport_to_caret()
 		view.grab_focus()
 		DebugLog.line("[focus] %s:%d" % [path, line])
+
+## Navigate Back/Forward: `mover` is NavigationHistory.back or .forward — called with the current
+## position so it can push it onto the opposite stack — and returns where to jump (null = that
+## direction's history is empty). Suppresses _mark_navigation_from for the duration so following the
+## jump doesn't re-record the spot we're jumping away from.
+func _jump_to_history(mover: Callable) -> void:
+	var current := _active_group.active_view
+	var current_path := current.document.path if current != null and current.document != null else ""
+	var current_caret := Vector2i(current.get_caret_line(), current.get_caret_column()) if current != null else Vector2i.ZERO
+	var point: FocusPoint = mover.call(current_path, current_caret)
+	if point == null:
+		return
+	_navigating_history = true
+	if not _tree.has_path(point.path):
+		_open_new_tab(point.path)
+	else:
+		_focus_path(point.path)
+	var view := _view_anywhere(point.path)
+	if view != null:
+		view.set_caret_line(point.caret.x)
+		view.set_caret_column(point.caret.y)
+		view.center_viewport_to_caret()
+		view.grab_focus()
+		_carets[point.path] = point.caret
+	_navigating_history = false
 
 ## Applies the settings that affect already-built UI live (toggles read on demand
 ## elsewhere need no action here).

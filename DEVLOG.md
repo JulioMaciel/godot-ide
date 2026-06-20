@@ -1807,3 +1807,50 @@ via `_tree.has_path`, reopens it through the existing `_open_path` into `_active
 the caret saved at close time. New suite `tests/unit/closed_tabs_history_test.gd` (7 cases: LIFO
 pop order, skip-already-open, caret round-trip, re-close bump-to-front, forget, and the 50-entry cap
 evicting the oldest). Full suite (319 cases) green; parse clean; EXE rebuilt.
+
+## 2026-06-20 — Navigate Back / Navigate Forward (`Alt+Left` / `Alt+Right`)
+
+Added browser/IDE-style cursor-history navigation: `ShortcutActions.NAVIGATE_BACK` /
+`NAVIGATE_FORWARD`, defaulting to `Alt+Left` / `Alt+Right` (matches browsers and VSCode; no
+collision with existing defaults — chosen over JetBrains' `Ctrl+Alt+Left/Right` since this app's
+other nav shortcut, `GO_TO_DEFINITION`, already follows the VSCode `F12` convention, and every
+binding here is rebindable in Settings regardless).
+
+**New pure-logic classes (SRP, mirrors `ClosedTabsHistory`'s split from `EditorShell`):**
+- `features/focus_point.gd` (`FocusPoint`) — a tiny value class (`path`, `caret`), the project's
+  "struct = plain GDScript class" pattern (same shape as `SearchMatch`), used instead of a
+  string-keyed Dictionary entry.
+- `features/navigation_history.gd` (`NavigationHistory`) — browser-style back/forward stacks of
+  `FocusPoint`. `mark(path, caret)` records the position being left and clears the forward stack
+  (a fresh navigation invalidates "forward", same as a browser). `back()`/`forward()` are exact
+  mirrors: each pops its own stack and pushes the caller's *current* position onto the *opposite*
+  stack, so retracing lands back where you started. Both stacks capped at 100 entries (oldest
+  dropped) so a long session can't grow them unbounded.
+
+**Wiring (`EditorShell`).** The hard part was choosing exactly one chokepoint per navigation so a
+single jump is marked once — not zero or twice:
+- `_on_active_changed` now calls `_mark_navigation_from(group.active_view)` **first**, capturing the
+  outgoing view's path + last `_carets` entry before it's hidden/nulled. Since *every* navigation in
+  this app that changes the active document — tab clicks, `_open_new_tab`/`_focus_path`, drag-to-
+  another-group (`_move_doc`), F12/search jumps to a *different* file — flows through
+  `DocumentStore.set_active` → `active_document_changed`, this one hook covers all of them generically.
+  Guarded by `_restoring` (session restore isn't real navigation) and `_is_doc_path` (synthetic
+  `godot-doc://` tabs are excluded, same as `ClosedTabsHistory` — `_open_path` can't reopen them).
+- The one case `_on_active_changed` *can't* see: a same-file jump (F12 or a search result landing in
+  the file you're already in) — `DocumentStore.set_active` no-ops when the path is already active, so
+  no signal fires. `_focus_location` (the shared F12/search-result entry point) special-cases this:
+  if the target path equals the current active path, it calls `_mark_navigation_from` itself before
+  moving the caret; otherwise it leaves marking to `_on_active_changed` as above (never both, so never
+  double-marked).
+- `_jump_to_history(mover: Callable)` (`mover` = `_nav_history.back` or `.forward`, passed directly as
+  a bound-method `Callable`) is the dispatch handler for both shortcuts: calls `mover` with the
+  *current* position, jumps to whatever it returns (no-op if null — that direction's history is
+  empty) via the existing `_open_new_tab`/`_focus_path`, and restores the saved caret. Sets
+  `_navigating_history = true` for the duration — `_mark_navigation_from` checks this flag too, so
+  following the jump (which itself fires `_on_active_changed` for a cross-file hop) doesn't re-mark
+  the spot being left and corrupt the opposite stack.
+
+New suites `tests/unit/focus_point_test.gd` (field holding) and `tests/unit/navigation_history_test.gd`
+(8 cases: empty-stack null returns, mark→back round-trip, back→forward round-trip, mark clearing
+pending forward history, LIFO pop order, and the 100-entry cap evicting the oldest). Full suite
+(328 cases) green; parse clean; EXE rebuilt.
