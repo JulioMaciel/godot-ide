@@ -8,6 +8,7 @@ static func bindings() -> Dictionary[StringName, int]:
 	var defaults: Dictionary[StringName, int] = {}
 	defaults[ShortcutActions.SAVE] = KEY_S | KEY_MASK_CTRL
 	defaults[ShortcutActions.CLOSE_TAB] = KEY_W | KEY_MASK_CTRL
+	defaults[ShortcutActions.REOPEN_CLOSED_TAB] = KEY_T | KEY_MASK_CTRL | KEY_MASK_SHIFT
 	defaults[ShortcutActions.OPEN_FILE] = KEY_O | KEY_MASK_CTRL
 	defaults[ShortcutActions.OPEN_FOLDER] = KEY_O | KEY_MASK_CTRL | KEY_MASK_SHIFT
 	defaults[ShortcutActions.OPEN_SETTINGS] = KEY_COMMA | KEY_MASK_CTRL
@@ -29,6 +30,7 @@ static func ordered_actions() -> Array[StringName]:
 	var order: Array[StringName] = [
 		ShortcutActions.SAVE,
 		ShortcutActions.CLOSE_TAB,
+		ShortcutActions.REOPEN_CLOSED_TAB,
 		ShortcutActions.OPEN_FILE,
 		ShortcutActions.OPEN_FOLDER,
 		ShortcutActions.OPEN_SETTINGS,
@@ -51,6 +53,8 @@ static func label_of(action: StringName) -> String:
 			return "Save"
 		ShortcutActions.CLOSE_TAB:
 			return "Close Tab"
+		ShortcutActions.REOPEN_CLOSED_TAB:
+			return "Reopen Closed Tab"
 		ShortcutActions.OPEN_FILE:
 			return "Open File"
 		ShortcutActions.OPEN_FOLDER:

@@ -59,6 +59,7 @@ var _rename_project: bool = false
 
 var _session := SessionStore.new()
 var _carets: Dictionary[String, Vector2i] = {}
+var _closed_tabs := ClosedTabsHistory.new()
 var _restoring: bool = false
 # Timestamp of the last lone-Ctrl tap, for the double-tap-Ctrl comment gesture (0 = no pending tap).
 var _last_ctrl_tap_ms: int = 0
@@ -641,6 +642,7 @@ func _validate_doc(doc: EditorDocument) -> void:
 # --- Commands ---------------------------------------------------------------
 
 func _on_tab_close_requested(path: String, group: EditorGroup) -> void:
+	_record_closed(path)
 	group.store.close(path)
 
 func _on_tab_context(path: String, screen_pos: Vector2, group: EditorGroup) -> void:
@@ -666,18 +668,22 @@ func _on_tab_action(action: TabContextMenu.Action, path: String) -> void:
 			if doc != null:
 				group.tab_strip.set_pinned(doc, not group.tab_strip.is_pinned(path))
 		TabContextMenu.Action.CLOSE:
+			_record_closed(path)
 			group.store.close(path)
 		TabContextMenu.Action.CLOSE_OTHERS:
 			for p in group.tab_strip.ordered_paths():
 				if p != path and not group.tab_strip.is_pinned(p):
+					_record_closed(p)
 					group.store.close(p)
 		TabContextMenu.Action.CLOSE_RIGHT:
 			for p in group.tab_strip.paths_to_right(path):
 				if not group.tab_strip.is_pinned(p):
+					_record_closed(p)
 					group.store.close(p)
 		TabContextMenu.Action.CLOSE_ALL:
 			for p in group.tab_strip.ordered_paths():
 				if not group.tab_strip.is_pinned(p):
+					_record_closed(p)
 					group.store.close(p)
 
 func _on_folder_selected(dir: String) -> void:
@@ -1242,6 +1248,8 @@ func _dispatch_shortcut(action: StringName) -> void:
 			_save_active()
 		ShortcutActions.CLOSE_TAB:
 			_close_active()
+		ShortcutActions.REOPEN_CLOSED_TAB:
+			_reopen_closed_tab()
 		ShortcutActions.OPEN_FILE:
 			_open_file_dialog.popup_centered(Vector2i(900, 600))
 		ShortcutActions.OPEN_FOLDER:
@@ -1576,7 +1584,32 @@ func _on_setting_changed(section: StringName, key: StringName) -> void:
 
 func _close_active() -> void:
 	if _active_group.active_view != null and _active_group.active_view.document != null:
-		_active_group.store.close(_active_group.active_view.document.path)
+		var path := _active_group.active_view.document.path
+		_record_closed(path)
+		_active_group.store.close(path)
+
+## Tracks a user-initiated tab close for Ctrl+Shift+T. Skipped for doc-page tabs (no file to reopen)
+## and deliberately not called for moves between groups (_move_doc) or preview-tab replacement
+## (_open_preview) — neither is a "close" the user would expect Reopen Closed Tab to undo.
+func _record_closed(path: String) -> void:
+	if _is_doc_path(path):
+		return
+	_closed_tabs.record(path, _carets.get(path, Vector2i.ZERO))
+
+## Ctrl+Shift+T: reopens the most recently closed tab (skipping any already open elsewhere),
+## restoring its last-known caret position.
+func _reopen_closed_tab() -> void:
+	var path := _closed_tabs.pop_next(_tree.has_path)
+	if path.is_empty():
+		return
+	var caret := _closed_tabs.caret_of(path)
+	_closed_tabs.forget(path)
+	_open_path(path)
+	var view := _view_anywhere(path)
+	if view != null:
+		view.set_caret_line(caret.x)
+		view.set_caret_column(caret.y)
+		_carets[path] = caret
 
 func _tab_size() -> int:
 	return Settings.get_int(SettingsKeys.SECTION_EDITOR, SettingsKeys.TAB_SIZE, DEFAULT_TAB_SIZE)
