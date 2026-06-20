@@ -17,6 +17,69 @@ when in doubt, `CLAUDE.md` reflects the current standing decision.
 
 ---
 
+## 2026-06-20 — engine documentation: F12-to-doc-tab + hover signature card (ClassDB, offline)
+
+Implements the `TODO.md` "Access to GD Script documentation" item. **Decision (user-chosen):** source
+docs from **runtime ClassDB introspection only** — no bundled `doc/classes/*.xml`, no online fetch, no
+browser hand-off. The runtime exposes *structure* (inheritance, property types, method/signal
+signatures, constants/enums) but **no prose**, so the reference is structure-only. Bundling the XML for
+prose was considered and deferred (a build step + a few MB in the PCK); an online deep-link could layer
+on later. Both halves are fully offline.
+
+**Why a read-only `CodeEditorView`, not a new tab kind.** The tab/group/session pipeline is entirely
+file-path-keyed. Rather than invent a parallel "doc tab" content type (blast radius across
+DocumentStore / EditorGroup / TabStrip / session), a doc tab is a normal document opened under a
+**synthetic path** `godot-doc://<Class>` whose text is a ClassDB-rendered, GDScript-ish reference. It
+reuses the whole pipeline — syntax highlighting (signatures look like code), scrolling, and **Ctrl+F
+within the reference** — for free. The view is flipped read-only (`CodeEditorView.make_read_only`:
+`editable=false`, completion off, comment affordance suppressed via `LineCommentGutter.suppress`).
+
+**New focused classes (SRP):**
+- `intel/class_member_doc.gd` (`ClassMemberDoc`, data) — one member: `kind` (METHOD/PROPERTY/SIGNAL/
+  CONSTANT/ENUM), `member_name`, `signature` tail, `declared_in`, `type_name`, `is_static`.
+- `intel/class_doc_page.gd` (`ClassDocPage`, data) — `cls`, `chain` (parent→Object), `members` (own +
+  inherited, each tagged with its declaring class). `members_of_kind()`.
+- `intel/class_doc_index.gd` (`ClassDocIndex`, static) — the ClassDB→docs builder. `page(cls)` (cached)
+  collects each class in the chain's **own** members (`class_get_*_list(cls, true)`); `member(cls,name)`
+  walks the chain for a single member (priority method→property→signal→enum→constant); `declaring_class`
+  returns the real owner; `inheritance_chain`. Enum-member constants are listed under the enum, not as
+  bare constants. Reuses `VariantTypeNames` for type strings (same as `ClassDbIndex`).
+- `features/class_doc_text.gd` (`ClassDocText`, static) — renders a page to the tab's plain text
+  (`# Class` / `# Inherits: A < B` / `# ── Properties ──` … with `# from X` dividers for inherited
+  members). `member_line(d)` is the **single source of truth** for one member's line (`var x: T`,
+  `func f(...) -> R`, `signal s(...)`, `const K = n`, `enum E { … }`) — reused by the hover card so the
+  tab and card never drift.
+- `features/symbol_card.gd` (`SymbolCard`, static) — BBCode for the hover panel, palette from
+  `ThemeProvider`. `member(doc)` = bold `Owner.member` + dim kind label + `[code]member_line[/code]`;
+  `cls(name, chain)` for a bare class.
+
+**Resolution.** `CompletionEngine.native_symbol_at(text, _path, line, col) -> {cls, member}` (sibling to
+`locate_definition`, reuses its private `_expression_type`/`_self_base`/`_identifier_at`): a `recv.member`
+on a native-typed receiver → `{recv_type, member}`; a project/self receiver whose member is inherited
+from a native ancestor → `{declaring_native_class, member}` (via `_native_ancestor` walking `extends` to
+the first ClassDB class); a bare native class name → `{cls, ""}`; a bare self-member inherited from the
+script's native base. Returns `{}` for project/local symbols (so F12 still prefers source). Tested in
+`tests/unit/native_doc_resolve_test.gd`.
+
+**Hover (decoupled like the trait provider).** `CodeEditorView.set_hover_provider(cb)` holds a
+`(line,col)->BBCode` Callable; the shell binds `_hover_card_bbcode`. `_get_tooltip` returns the
+diagnostic message on a flagged line (plain) else the provider's card; `_make_custom_tooltip` wraps it
+in a styled `PanelContainer`+`RichTextLabel` (`bbcode_enabled` only for cards — diagnostics stay plain,
+tracked by `_tooltip_is_card`).
+
+**Shell wiring (`editor_shell.gd`).** F12 (`_go_to_definition`) tries `locate_definition` first, then
+`native_symbol_at` → `_open_doc_tab(cls, member)` (renders + `store.open(godot-doc://Class)`, scrolls to
+the member by name). `const DOC_SCHEME := "godot-doc://"`; one predicate `_is_doc_path()` gates the few
+seams so doc-awareness doesn't sprawl: skip `refresh_file` on open, skip compile/lint on activate, skip
+session persistence (files/active/carets), and a read-only branch in `_create_view` (no edit/validation
+wiring; only focus + caret + drop + the hover provider on real views). Read-only never modifies → auto-
+save naturally skips; `class_name_at_path` returns "" for synthetic paths → no tab swatch.
+
+**Verification.** Parse-clean; full suite 301/301 (24 new across the four test files above); headless
+main-scene boot clean (no SCRIPT ERROR); release EXE rebuilt. Added two `DocsCatalog` (Alt+Home) entries.
+
+---
+
 ## 2026-06-20 — doc comments (`##`): distinct colour + rich-text live preview
 
 Two parts, both gated/customizable.

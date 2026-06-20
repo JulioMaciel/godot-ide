@@ -6,6 +6,9 @@ extends Control
 const DEFAULT_FONT_SIZE := 15
 const DEFAULT_TAB_SIZE := 4
 const DEFAULT_PROJECT_DIR := "C:/Users/User/Documents/Godot/stronghold"
+## Synthetic path scheme for read-only engine-documentation tabs (`godot-doc://Sprite2D`). Such tabs
+## are not files: they skip indexing, diagnostics, auto-save and session persistence.
+const DOC_SCHEME := "godot-doc://"
 static var _CARET_MARK := char(0xFFFF)  # transient caret sentinel for line re-spacing
 
 var _tree: EditorGroupTree              # the split layout (N nestable editor groups)
@@ -482,8 +485,13 @@ func _move_doc(path: String, target: EditorGroup) -> void:
 
 # --- Store reactions (per group) --------------------------------------------
 
+## True for synthetic engine-documentation tabs (`godot-doc://Class`) — not real files.
+func _is_doc_path(path: String) -> bool:
+	return path.begins_with(DOC_SCHEME)
+
 func _on_document_opened(doc: EditorDocument, group: EditorGroup) -> void:
-	_engine.refresh_file(doc.path, doc.text)
+	if not _is_doc_path(doc.path):
+		_engine.refresh_file(doc.path, doc.text)  # never index a synthetic doc tab as a project file
 	var view := _create_view(doc, group)
 	group.views[doc.path] = view
 	group.tab_strip.add_document(doc)
@@ -523,7 +531,8 @@ func _on_active_changed(doc: EditorDocument, group: EditorGroup) -> void:
 	group.tab_strip.set_active(doc.path)
 	_set_active_group(group)  # activating a doc focuses its group
 	# Check the focused file for errors + lint warnings (once on focus — not on bulk restore).
-	if _diagnostics != null and not _restoring:
+	# Documentation tabs aren't files — never compile/lint them.
+	if _diagnostics != null and not _restoring and not _is_doc_path(doc.path):
 		_diagnostics.check(doc.path)
 		_diagnostics.request_lint(doc.path, doc.text)
 	_save_session()
@@ -537,6 +546,14 @@ func _create_view(doc: EditorDocument, group: EditorGroup) -> CodeEditorView:
 	# visible. The view fills the host via set_anchors_and_offsets_preset in _configure.
 	group.editor_host.add_child(view)
 	view.bind_document(doc, _make_highlighter(doc.text), _tab_size())
+	# A documentation tab is a read-only reference: only the group-focus + caret wiring, none of the
+	# editing/validation/completion machinery (it isn't a project file).
+	if _is_doc_path(doc.path):
+		view.make_read_only()
+		view.caret_moved.connect(_on_view_caret_moved)
+		view.focus_entered.connect(_set_active_group.bind(group))
+		view.drop_received.connect(_on_view_drop_received.bind(group))
+		return view
 	view.text_edited.connect(group.tab_strip.update_modified)
 	view.text_edited.connect(_on_view_edited)
 	view.caret_moved.connect(_on_view_caret_moved)
@@ -552,7 +569,22 @@ func _create_view(doc: EditorDocument, group: EditorGroup) -> CodeEditorView:
 	view.focus_entered.connect(_set_active_group.bind(group))
 	view.drop_received.connect(_on_view_drop_received.bind(group))
 	view.set_trait_provider(_trait.trait_names)
+	view.set_hover_provider(_hover_card_bbcode.bind(view))
 	return view
+
+## Hover provider: the BBCode signature card for the engine symbol under (line, column) in `view`,
+## or "" when the symbol isn't a resolvable native type/member. Decoupled from the view (see
+## CodeEditorView.set_hover_provider).
+func _hover_card_bbcode(line: int, column: int, view: CodeEditorView) -> String:
+	if view.document == null:
+		return ""
+	var native := _engine.native_symbol_at(view.text, view.document.path, line, column)
+	if native.is_empty():
+		return ""
+	if String(native.member).is_empty():
+		return SymbolCard.cls(native.cls, ClassDocIndex.inheritance_chain(native.cls))
+	var doc := ClassDocIndex.member(native.cls, native.member)
+	return SymbolCard.member(doc) if doc != null else ""
 
 ## A tab was dropped onto a view's editing area (CodeEdit forwards what its own mouse_filter would
 ## otherwise swallow — see `EditorGroup.accept_drop`).
@@ -1119,8 +1151,15 @@ func _capture_layout() -> Dictionary:
 func _capture_node(node: Node) -> Dictionary:
 	if node is EditorGroup:
 		var group := node as EditorGroup
+		# Documentation tabs are synthetic (no file on disk) — keep them out of the persisted session.
+		var files := PackedStringArray()
+		for path in group.tab_strip.ordered_paths():
+			if not _is_doc_path(path):
+				files.append(path)
 		var active := group.active_view.document.path if group.active_view != null and group.active_view.document != null else ""
-		return {SessionStore.LK_FILES: PackedStringArray(group.tab_strip.ordered_paths()), SessionStore.LK_ACTIVE: active}
+		if _is_doc_path(active):
+			active = ""
+		return {SessionStore.LK_FILES: files, SessionStore.LK_ACTIVE: active}
 	if node is SplitContainer:
 		var container := node as SplitContainer
 		return {
@@ -1136,12 +1175,15 @@ func _save_session() -> void:
 		return
 	var open_paths := PackedStringArray()
 	for view in _all_views():
-		if view.document != null:
+		if view.document != null and not _is_doc_path(view.document.path):
 			open_paths.append(view.document.path)
 	var active := _active_group.active_view.document.path if _active_group.active_view != null and _active_group.active_view.document != null else ""
+	if _is_doc_path(active):
+		active = ""
 	var carets: Dictionary = {}
 	for path in _carets:
-		carets[path] = _carets[path]
+		if not _is_doc_path(path):
+			carets[path] = _carets[path]
 	_session.save(_capture_layout(), open_paths, active, carets)
 
 func _start_session_autosave() -> void:
@@ -1367,16 +1409,55 @@ func _fill_match_cases(caret_line: int) -> void:
 func _open_settings() -> void:
 	_settings_panel.popup_centered(Vector2i(480, 560))
 
-## F12: jump to the declaration of the symbol under the caret (opens its file if needed).
+## F12: jump to the declaration of the symbol under the caret (opens its file if needed). When the
+## symbol has no project source (an engine class/member) it opens that class's documentation tab,
+## mirroring the stock Godot editor's "go to" on a native type.
 func _go_to_definition() -> void:
 	if _active_group.active_view == null or _active_group.active_view.document == null:
 		return
-	var loc := _engine.locate_definition(_active_group.active_view.text, _active_group.active_view.document.path,
-		_active_group.active_view.get_caret_line(), _active_group.active_view.get_caret_column())
-	if loc.is_empty():
-		DebugLog.line("[go-to] no definition under caret")
+	var view := _active_group.active_view
+	var loc := _engine.locate_definition(view.text, view.document.path, view.get_caret_line(), view.get_caret_column())
+	if not loc.is_empty():
+		_focus_location(loc.path, loc.line)
 		return
-	_focus_location(loc.path, loc.line)
+	var native := _engine.native_symbol_at(view.text, view.document.path, view.get_caret_line(), view.get_caret_column())
+	if not native.is_empty():
+		_open_doc_tab(native.cls, native.member)
+	else:
+		DebugLog.line("[go-to] no definition under caret")
+
+## Opens (or focuses) the read-only documentation tab for engine class `cls`, scrolling to `member`
+## when given. Built from ClassDB introspection — no prose, structure only.
+func _open_doc_tab(cls: String, member: String) -> void:
+	if not ClassDocIndex.exists(cls):
+		DebugLog.line("[doc] no engine class '%s'" % cls)
+		return
+	var doc_path := DOC_SCHEME + cls
+	if _tree.has_path(doc_path):
+		_focus_path(doc_path)
+	else:
+		var text := ClassDocText.render(ClassDocIndex.page(cls))
+		_active_group.store.open(doc_path, text)
+	_scroll_doc_to_member(doc_path, member)
+	DebugLog.line("[doc] open %s%s" % [cls, "." + member if not member.is_empty() else ""])
+
+## Places the caret on the line that declares `member` in an open doc tab (best-effort, by name).
+func _scroll_doc_to_member(doc_path: String, member: String) -> void:
+	var view := _view_anywhere(doc_path)
+	if view == null:
+		return
+	if member.is_empty():
+		view.set_caret_line(0)
+		view.grab_focus()
+		return
+	var re := RegEx.create_from_string("\\b%s\\b" % member)
+	for i in view.get_line_count():
+		if re.search(view.get_line(i)) != null:
+			view.set_caret_line(i)
+			view.set_caret_column(0)
+			view.center_viewport_to_caret()
+			break
+	view.grab_focus()
 
 ## F2: rename the symbol under the caret. A project `class_name` (global, unique) renames
 ## across all files; anything else renames within the current file only (avoids clobbering

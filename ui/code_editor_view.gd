@@ -18,6 +18,10 @@ var _suppress_text_signal: bool = false
 var _last_caret_line: int = 0
 # Trait names provider (set by the shell) — used to validate an `#t Name` Enter-expansion.
 var _trait_provider := Callable()
+# Hover-doc provider (set by the shell): (line, column) -> BBCode card string ("" = nothing).
+var _hover_provider := Callable()
+# Whether the last `_get_tooltip` result is a rich symbol card (BBCode) vs a plain diagnostic message.
+var _tooltip_is_card: bool = false
 # Body line ranges [first, last] of read-only trait mirror blocks in the current buffer.
 var _mirror_ranges: Array[Vector2i] = []
 # Lines currently marked by diagnostics (so they can be cleared before re-applying).
@@ -81,6 +85,20 @@ func bind_document(p_document: EditorDocument, highlighter: CodeHighlighter, tab
 
 func set_trait_provider(provider: Callable) -> void:
 	_trait_provider = provider
+
+## Supplies the hover-doc provider: `cb(line, column) -> String` returning a BBCode card for the
+## symbol under the mouse (or "" for none). Decoupled like the trait provider — the view holds no
+## engine reference.
+func set_hover_provider(provider: Callable) -> void:
+	_hover_provider = provider
+
+## Turns this view into a read-only documentation pane: no edits, no completion, and the floating
+## comment affordance suppressed. Caret movement / selection / Ctrl-F still work for reading.
+func make_read_only() -> void:
+	editable = false
+	code_completion_enabled = false
+	if _comment_gutter != null:
+		_comment_gutter.suppress()
 
 func _configure(highlighter: CodeHighlighter, tab_size: int) -> void:
 	syntax_highlighter = highlighter
@@ -852,10 +870,41 @@ func apply_diagnostics(diagnostics: Array[Diagnostic]) -> void:
 func diagnostic_at_line(line: int) -> String:
 	return _diag_messages.get(line, "")
 
-## Shows the diagnostic message when hovering over a flagged line.
+## Hover text: a flagged line shows its diagnostic message (plain); otherwise the symbol under the
+## mouse shows a rich signature card from the hover provider. The chosen kind is recorded so
+## `_make_custom_tooltip` knows whether to parse BBCode.
 func _get_tooltip(at_position: Vector2) -> String:
 	var pos := get_line_column_at_pos(Vector2i(at_position))
-	return _diag_messages.get(pos.y, "")
+	var diag: String = _diag_messages.get(pos.y, "")
+	if not diag.is_empty():
+		_tooltip_is_card = false
+		return diag
+	if document != null and _hover_provider.is_valid():
+		var card: String = _hover_provider.call(pos.y, pos.x)
+		_tooltip_is_card = not card.is_empty()
+		return card
+	_tooltip_is_card = false
+	return ""
+
+## Renders the hover text in a styled panel: a symbol card parses BBCode (rich); a diagnostic
+## message stays plain. Returning a Control overrides the default plain tooltip.
+func _make_custom_tooltip(for_text: String) -> Object:
+	var panel := PanelContainer.new()
+	var style := StyleBoxFlat.new()
+	style.bg_color = ThemeProvider.SURFACE
+	style.border_color = ThemeProvider.OVERLAY
+	style.set_border_width_all(1)
+	style.set_content_margin_all(8)
+	style.set_corner_radius_all(4)
+	panel.add_theme_stylebox_override(&"panel", style)
+	var label := RichTextLabel.new()
+	label.bbcode_enabled = _tooltip_is_card
+	label.fit_content = true
+	label.autowrap_mode = TextServer.AUTOWRAP_OFF
+	label.add_theme_color_override(&"default_color", ThemeProvider.FG)
+	label.text = for_text
+	panel.add_child(label)
+	return panel
 
 func _on_code_completion_requested() -> void:
 	if document == null:

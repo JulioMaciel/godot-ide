@@ -58,6 +58,12 @@ static func entries() -> Array[DocEntry]:
 	e.append(DocEntry.new(NAVIGATION, "Go to definition",
 		"F12 jumps to the declaration of the symbol under the caret (opening its file if needed).",
 		"F12"))
+	e.append(DocEntry.new(NAVIGATION, "Engine class docs",
+		"F12 on a Godot type/member with no project source opens a read-only reference tab built from ClassDB (inheritance, properties, methods, signals, constants). Ctrl+F searches within it.",
+		"F12 on  Sprite2D  →  godot-doc tab"))
+	e.append(DocEntry.new(NAVIGATION, "Hover signature card",
+		"Hovering an engine symbol shows a floating card with its kind, declaring class and full signature (offline, from ClassDB).",
+		"hover  node.get_parent  →  method · get_parent() -> Node"))
 	e.append(DocEntry.new(NAVIGATION, "Find / replace",
 		"Ctrl+F opens find & replace in the active tab (match-case and whole-word toggles).",
 		"Ctrl+F"))

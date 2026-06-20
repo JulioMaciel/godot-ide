@@ -173,6 +173,61 @@ func _locate_member(type_name: String, member: String) -> Dictionary:
 			current = _IMPLICIT_BASE
 	return {}
 
+# --- Native (engine) documentation target -----------------------------------
+
+## Resolves the identifier under the caret to an engine/ClassDB documentation target: `{cls, member}`
+## (member "" for a bare class name), or `{}` when it isn't a native type/member. Complements
+## `locate_definition` — the shell tries source first (project), then this for the doc tab + hover.
+func native_symbol_at(text: String, _current_path: String, line: int, column: int) -> Dictionary:
+	var lines := text.split("\n")
+	if line < 0 or line >= lines.size():
+		return {}
+	var line_text: String = lines[line]
+	var caret := mini(column, line_text.length())
+	var word := _identifier_at(line_text, caret)
+	if word.is_empty():
+		return {}
+	var start := caret - _ident_start_offset(line_text, caret)
+	var before := line_text.substr(0, start).rstrip(" \t")
+	if before.ends_with("."):
+		var receiver := before.substr(0, before.length() - 1).strip_edges()
+		var receiver_type := _self_base(text) if receiver == "self" else _expression_type(text, receiver)
+		if _is_native_class(receiver_type):
+			return {cls = receiver_type, member = word}
+		# Project-typed (or self) receiver: the member may be inherited from a native ancestor.
+		var declarer := ClassDocIndex.declaring_class(_native_ancestor(receiver_type), word)
+		return {cls = declarer, member = word} if not declarer.is_empty() else {}
+	# A bare native class name (used as a type / value): open its page directly.
+	if _is_native_class(word):
+		return {cls = word, member = ""}
+	# A bare identifier that's a member inherited from this script's native base class.
+	if _project_index.path_of(word).is_empty() and _decl_line(text, word) < 0:
+		var declarer := ClassDocIndex.declaring_class(_native_ancestor(_self_base(text)), word)
+		if not declarer.is_empty():
+			return {cls = declarer, member = word}
+	return {}
+
+## True when `name` is an engine class (ClassDB) that isn't shadowed by a project `class_name`.
+func _is_native_class(name: String) -> bool:
+	return not name.is_empty() and ClassDB.class_exists(name) and _project_index.path_of(name).is_empty()
+
+## Walks `type_name` up its `extends` chain to the first native (engine) class, or "" if none.
+## A project class hops to its declared base; a native class is returned as-is.
+func _native_ancestor(type_name: String) -> String:
+	var current := type_name
+	var visited: Dictionary[String, bool] = {}
+	while not current.is_empty() and not visited.has(current):
+		visited[current] = true
+		if _is_native_class(current):
+			return current
+		var path := _project_index.path_of(current)
+		if path.is_empty():
+			return ""
+		current = DocumentScanner.extends_base(_source_text(path))
+		if current.is_empty():
+			current = _IMPLICIT_BASE
+	return ""
+
 ## First line declaring `name` (var/const/func/signal/enum/class[_name]), or -1.
 func _decl_line(source: String, name: String) -> int:
 	var re := RegEx.create_from_string(

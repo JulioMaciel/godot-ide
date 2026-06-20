@@ -10,6 +10,7 @@ extends Button
 signal toggle_requested
 
 var _view: CodeEdit
+var _suppressed: bool = false  # forced off (e.g. a read-only documentation view)
 const _RIGHT_MARGIN := 4.0
 const _PAD := 6.0
 
@@ -35,13 +36,18 @@ func attach(view: CodeEdit) -> void:
 		vscroll.value_changed.connect(_on_scrolled)
 	refresh.call_deferred()
 
+## Forces the affordance permanently off (a read-only documentation view never offers commenting).
+func suppress() -> void:
+	_suppressed = true
+	visible = false
+
 func _on_scrolled(_value: float) -> void:
 	refresh()
 
 ## Repositions onto the focused line and refreshes the glyph/tooltip. Hides when the feature is
 ## off or the focused line is scrolled out of view.
 func refresh() -> void:
-	if _view == null or not _enabled():
+	if _view == null or _suppressed or not _enabled():
 		visible = false
 		return
 	if not _view.has_selection() and _view.get_line(_view.get_caret_line()).strip_edges().is_empty():
