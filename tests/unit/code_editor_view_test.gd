@@ -78,3 +78,18 @@ func test_current_line_highlight_only_shows_while_focused() -> void:
 	assert_false(view.highlight_current_line)
 	view.grab_focus()
 	assert_true(view.highlight_current_line)
+
+
+# Regression: Control._make_custom_tooltip is called even when _get_tooltip returns "" (e.g.
+# hovering a symbol with no doc/diagnostic) — returning a panel there popped up an empty box.
+func test_make_custom_tooltip_returns_null_when_text_is_empty() -> void:
+	var view := _make_view("var adjsahdjsh: String = \"x\"")
+	assert_null(view._make_custom_tooltip(""))
+
+
+func test_make_custom_tooltip_returns_panel_when_text_is_present() -> void:
+	var view := _make_view("var x := 1")
+	var tooltip: Object = view._make_custom_tooltip("hello")
+	assert_not_null(tooltip)
+	assert_true(tooltip is PanelContainer)
+	(tooltip as Node).free()

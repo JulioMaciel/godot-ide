@@ -879,8 +879,12 @@ func _get_tooltip(at_position: Vector2) -> String:
 	return ""
 
 ## Renders the hover text in a styled panel: a symbol card parses BBCode (rich); a diagnostic
-## message stays plain. Returning a Control overrides the default plain tooltip.
+## message stays plain. Returning a Control overrides the default plain tooltip; this is called
+## even when `for_text` is empty (e.g. hovering a symbol with no doc), so return null then —
+## otherwise an empty panel still pops up (see Control._make_custom_tooltip docs).
 func _make_custom_tooltip(for_text: String) -> Object:
+	if for_text.is_empty():
+		return null
 	var panel := PanelContainer.new()
 	var style := StyleBoxFlat.new()
 	style.bg_color = ThemeProvider.SURFACE
