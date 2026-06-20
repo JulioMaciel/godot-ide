@@ -1295,3 +1295,87 @@ layers. All green; clean stderr.
 **Remaining:** the find/search/diagnostics/trait controllers (panel/view doubles or scene e2e),
 the as-you-type fixes in `code_editor_view` (now reachable via `_await_frames` — not yet written),
 the shell key→feature dispatch (full-boot side effects), and the rest of `ui/` + `editor_shell`.
+
+---
+
+## 2026-06-20 — As-you-type fixes e2e (46 suites / 191 cases)
+
+`code_editor_typing_test` drives the signature typing transforms through a real `CodeEditorView`:
+seed the line with `set_document_text` (suppresses the signal), insert the trigger char, then
+`await _await_frames(2)` for the deferred `text_changed` → `_apply_typing_fixes` to run, and assert
+the rewritten line. Covered: new-line keyword sugar (`v`→`var `), vector abbrev (`v2 `→`Vector2 `),
+func-parens (`func foo `→`func foo()`), return-arrow (`func foo()-`→`func foo() -> `), zero-float
+(`= 00`→`= 0.`), and the Dictionary `[`→`{` value fix. (Quick-symbol / input-shifting stay off by
+default, so they're not exercised here.)
+
+---
+
+## 2026-06-20 — Find/Search controller coordination e2e (48 suites / 198 cases)
+
+Drove the real bar/panel + a real view through the controllers (their pure cores `TextSearch`/
+`ProjectSearch` were already covered; this covers the *coordination*).
+
+- **`find_controller`** — a real `FindBar` + `CodeEditorView`: `bar.open("foo")` selects the nearest
+  match (caret moves), `find_next`/`find_prev` navigate and **wrap**, `replace_all` (with
+  `bar._replace.text` set) rewrites the buffer, and the bar shows `"1 / 3"`. Action signals are
+  emitted directly on the bar (same as a button press).
+- **`search_controller`** — a real `SearchPanel` over a temp project: `search_submitted` →
+  `_run` → `ProjectSearch` → `panel.show_results` (asserted via the summary `"2 in 2 files"`); and
+  `result_activated(path,line,col)` → re-emitted as `open_requested(path,line)` (column dropped).
+
+---
+
+## 2026-06-20 — Trait + Diagnostics controller e2e (50 suites / 207 cases)
+
+- **`trait_controller`** — driven through its injected IO callables with an in-memory file map:
+  `on_file_saved(def)` registers the trait (`trait_names`), `expand_import` inserts the read-only
+  mirror block into a real view (no-op for an unknown trait), and the headline path — **saving a
+  definition re-syncs every stale mirror project-wide**: a host's `(from …)\nold body\n#endregion`
+  is rewritten to the canonical body and captured via the `write_closed` callable, with
+  `mirrors_synced(1)`.
+- **`diagnostics_controller`** — the 3-source merge (compiler/lint/trait) per file: the compiler
+  source is simulated by emitting the checker's `checked` signal directly (no subprocess), lint via
+  `lint_now`; asserts merge (error+warning = 2), `totals_changed` counts, `clear_compiler` leaves
+  lints, and `request_lint` applying after the debounce (timer `timeout` fired directly).
+
+This effectively completes the **behavioral** backfill — every controller with real logic is now
+covered. What's left is thin/whole-app: `auto_type` (deferred view edit), `project_diagnostics_runner`
+(subprocess batch), the remaining `ui/` widgets (tabs/dialogs/menus/highlighter factory), and the
+full-boot `editor_shell` (incl. the `_dispatch_shortcut` glue).
+
+---
+
+## 2026-06-20 — AutoType + project-scan runner; behavioral backfill complete (52 suites / 213 cases)
+
+- **`auto_type_controller`** — leaving a line rewrites an untyped/inferred decl to an explicit type
+  (`var x := 5` → `var x: int = 5`), via the deferred `_rewrite` (awaited with `_await_frames`);
+  gated by the toggle; ambiguous values (`foo + bar`) left untouched.
+- **`project_diagnostics_runner`** — the on-demand scan, driven by a no-op **FakeChecker** subclass
+  (records `check()` calls; tests emit `checked` to advance) so the queue logic is deterministic
+  without the real subprocess (covered separately): lint-only when the compiler is disabled
+  (instant finish), full scan advancing through the file queue with `progress`/`finished`, and the
+  start-while-running cancel toggle.
+
+**Behavioral coverage is now complete.** Every class that carries logic — intel, features (helpers/
+sugar/fixers/linter/traits), all controllers, Settings-backed stores, the subprocess + completion +
+find/search + diagnostics + trait-sync pipelines — is tested (52 suites / 213 cases, async runner,
+zero-assertion guard). **Intentionally NOT unit-tested** (presentation / whole-app, low logic value):
+the remaining `ui/` widgets (tab strip, editor group strip, dialogs, menus, status bar, docs overlay,
+highlighter factory) and the full-boot `editor_shell` + its `_dispatch_shortcut` key→feature glue
+(side-effecting boot — manual/full-e2e only). Optional future: CI (GitHub Actions running
+`run_tests.ps1` with `GODOT_BIN`).
+
+---
+
+## 2026-06-20 — Cross-feature interaction tests (54 suites / 219 cases)
+
+Added deliberate "feature vs feature" tests (beyond the existing pipeline/merge e2e — diagnostics
+3-source merge, completion stack, trait propagation, find/search):
+
+- **`lint_quickfix_integration`** — for each lint rule with an auto-fix (untyped decl, signal-by-name,
+  string dict key, name argument): the linter flags the line, the fix rewrites it, and **re-linting
+  the result is clean**. Guards against `GdLinter` and `QuickFix`/`SignalCallFix` drifting apart (a
+  fix that doesn't actually resolve what was flagged would fail here).
+- **`editor_interaction`** — typing-assist vs autocomplete: a *structural* fix (`v`→`var `) **suppresses**
+  the completion request for that keystroke, while a plain word char (`a`) **requests** completion.
+  (Covers the `_apply_typing_fixes` returns-true → skip `_maybe_autocomplete` branch via the live view.)

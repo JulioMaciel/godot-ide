@@ -15,24 +15,24 @@ trialled then dropped). Unified convention in `tests/unit/<source>_test.gd`
 (exit 0 pass / 1 fail). The "run tests after any change" rule is in `CLAUDE.md` (Testing
 section + standing decision). See the 2026-06-19 DEVLOG entries.
 
-**Status: 45 suites / 185 cases, all green.** Covered: the whole pure-logic layer (intel/ engine +
-indexes + resolver; features/ helpers, sugar, fixers, linter, trait parse/sync/collision); all
-Settings-backed stores (via the `Settings.use_config_for_test` seam); file-IO scanners; the
-`auto_save`/`auto_format` controllers; comprehensive shortcuts (every default round-trips + unique +
-complete); `editor_group_tree`; a CodeEditorView e2e foothold; the **`gdscript_checker` subprocess**
-pipeline; and the **completion popup** e2e (incl. `completion_item_mapper`). The runner has a
-zero-assertion safety net and **async support** (`_await_frames` / `_await_until`).
+**Status: 54 suites / 219 cases, all green — behavioral coverage complete.** Every class that
+carries logic is tested: intel/ engine/indexes/resolver; features/ helpers, sugar, fixers, linter,
+trait parse/sync/collision; all Settings-backed stores (via the `Settings.use_config_for_test`
+seam); file-IO scanners; `auto_save`/`auto_format`/`auto_type` controllers; comprehensive shortcuts;
+`editor_group_tree`; CodeEditorView (incl. the **as-you-type fixes**); the **`gdscript_checker`
+subprocess** pipeline; the **project scan** runner; the **completion popup** (incl.
+`completion_item_mapper`); **find/search** controllers; and the **trait** + **diagnostics**
+controllers. Plus **cross-feature interaction** tests: lint↔quick-fix (a fix clears the lint it
+triggered), typing-assist↔autocomplete (structural fix suppresses completion), the diagnostics
+3-source merge, and trait def→mirror propagation. The runner has a zero-assertion safety net and
+**async support**.
 
-**Remaining backfill toward "all features covered"** (each item lists its blocker):
-- **As-you-type fixes** in `code_editor_view` (sugar/abbrev/dict-brace/etc.): now reachable via
-  `_await_frames` (they fire on deferred `text_changed`) — just not written yet.
-- **UI-coupled controllers** (`find`/`search`/`diagnostics`/`trait`/`auto_type`): need a
-  `CodeEditorView`/panel double or scene e2e (pure cores already covered).
-- **`project_diagnostics_runner`** (batch scan): subprocess-per-file; async like `gdscript_checker`.
-- **Shell key→feature dispatch** (`_dispatch_shortcut`): full `EditorShell` boot is side-effecting
+**Intentionally NOT unit-tested** (presentation / whole-app — low logic value):
+- **`editor_shell`** incl. the `_dispatch_shortcut` key→feature glue: full boot is side-effecting
   (DEFAULT_PROJECT_DIR scan + real session read/autosave) — manual/full-e2e only.
-- **More UI / CodeEdit** (tab/group, panels, dialogs, menus, highlighter factory, `editor_shell`).
-- Optional: CI wiring (GitHub Actions) running `run_tests.ps1`.
+- **`ui/` widgets** (tab/group strip, dialogs, menus, status bar, highlighter factory, docs overlay):
+  presentation.
+- Optional: CI wiring (GitHub Actions) running `run_tests.ps1` with `GODOT_BIN`.
 
 # Organize temp files
 
