@@ -82,5 +82,11 @@ static func string_name_color() -> Color:
 static func function_color() -> Color:
 	return _category(SyntaxColorStore.CAT_FUNCTION, ThemeProvider.FUNCTION)
 
+static func comment_color() -> Color:
+	return _category(SyntaxColorStore.CAT_COMMENT, ThemeProvider.COMMENT)
+
+static func doc_comment_color() -> Color:
+	return _category(SyntaxColorStore.CAT_DOC_COMMENT, ThemeProvider.DOC_COMMENT)
+
 static func _category(id: StringName, fallback: Color) -> Color:
 	return SyntaxColorStore.color_of(id) if SyntaxColorStore.has(id) else fallback

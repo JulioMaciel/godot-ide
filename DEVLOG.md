@@ -17,6 +17,42 @@ when in doubt, `CLAUDE.md` reflects the current standing decision.
 
 ---
 
+## 2026-06-20 — doc comments (`##`): distinct colour + rich-text live preview
+
+Two parts, both gated/customizable.
+
+**1. Distinct colour for `##` vs `#`.** Plain comments and doc comments are now separate syntax
+targets. `ThemeProvider.DOC_COMMENT` = `#629755` (Darcula doc-comment green), distinct from
+`COMMENT` grey. New store categories `SyntaxColorStore.CAT_COMMENT` / `CAT_DOC_COMMENT`, resolvers
+`SyntaxColors.comment_color()` / `doc_comment_color()`, and both added to `SyntaxColorCatalog`
+(labels "Comments" / "Doc comments") so they're user-overridable in the Editor-colours menu.
+`GdScriptHighlighterFactory` adds a `##` colour region alongside `#`; CodeHighlighter sorts regions
+by start-key length **descending**, so `##` is matched before `#` regardless of add order — a `##`
+line never falls through to the plain-comment colour.
+
+**2. Rich-text live preview on unfocused `##` lines.** CodeEdit can't render rich text or conceal
+characters inline, so this is an overlay (the realistic technique):
+- `features/doc_comment_markup.gd` (`DocCommentMarkup`, pure/static) parses a doc line into
+  `Array[DocCommentSegment]` (`features/doc_comment_segment.gd`, the "struct" convention), concealing
+  Godot BBCode tags `[code] [b] [i] [u] [color=…]`. Returns `[]` for a non-doc line **or** a doc line
+  with no recognized tag (nothing to conceal → leave it to CodeEdit, no overdraw). Unknown brackets
+  (`[note]`) stay literal. Fully unit-tested (`tests/unit/doc_comment_markup_test.gd`).
+- `ui/doc_comment_renderer.gd` (`DocCommentRenderer` extends Control, SRP: rendering only, never
+  mutates the buffer) is `attach`ed over each `CodeEditorView` in `_ready` (mirrors `LineCommentGutter`),
+  `mouse_filter = IGNORE`. In `_draw` it walks the visible lines, skips the caret line (which shows raw
+  markup) and non-doc lines, positions each via `get_rect_at_line_column(line, indent)` (handles tabs/
+  h-scroll), paints `ThemeProvider.PANEL` over the raw text, then draws the styled segments. Faux
+  bold/italic via cached `FontVariation` (embolden / skew); `[code]` runs get a `SURFACE` chip +
+  `STRING_NAME` colour; `[color=…]` uses the parsed colour. Redraws on caret/scroll(v+h)/resize/
+  text-changed.
+- Gated by `editor/doc_comment_preview` (default on), exposed in the Settings panel and live-applied
+  via `refresh_line_decorations()` (routed through `_on_setting_changed`, which also `queue_redraw`s
+  the renderer).
+
+Verify: parse check clean; `tests\run_tests.ps1` 276/276; EXE rebuilt.
+
+---
+
 ## 2026-06-20 — current-line highlight + line comment toggle (button, shortcut, double-Ctrl)
 
 IDE-style focused-line affordances, all customizable in the Settings panel.

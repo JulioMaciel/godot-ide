@@ -26,6 +26,8 @@ var _diag_lines: Array[int] = []
 var _diag_messages: Dictionary[int, String] = {}
 # Floating "comment this line/block" affordance pinned to the focused line.
 var _comment_gutter: LineCommentGutter
+# Live-preview overlay that renders `##` doc lines as rich text when they aren't the caret line.
+var _doc_renderer: DocCommentRenderer
 
 const _DIAG_GUTTER := 0
 
@@ -63,6 +65,8 @@ func _ready() -> void:
 	_comment_gutter = LineCommentGutter.new()
 	_comment_gutter.attach(self)
 	_comment_gutter.toggle_requested.connect(toggle_comment)
+	_doc_renderer = DocCommentRenderer.new()
+	_doc_renderer.attach(self)
 
 ## Attaches a document and configures appearance/behaviour. Setting the initial
 ## text must not be reported as a user edit, so the change signal is suppressed.
@@ -753,6 +757,8 @@ func refresh_line_decorations() -> void:
 	highlight_current_line = Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.HIGHLIGHT_CURRENT_LINE, true)
 	if _comment_gutter != null:
 		_comment_gutter.refresh()
+	if _doc_renderer != null:
+		_doc_renderer.queue_redraw()
 
 ## Replaces one line's text in place (used by auto type-by-value). Does not disturb
 ## the caret on other lines; reported as an edit so the document stays in sync.

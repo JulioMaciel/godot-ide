@@ -28,3 +28,10 @@ func test_includes_constant_and_string_categories() -> void:
 	assert_has(ids, SyntaxColorStore.CAT_CONSTANT)
 	assert_has(ids, SyntaxColorStore.CAT_STRING)
 	assert_has(ids, SyntaxColorStore.CAT_STRING_NAME)
+
+
+func test_includes_comment_categories() -> void:
+	var ids := SyntaxColorCatalog.ids()
+	assert_has(ids, SyntaxColorStore.CAT_COMMENT)
+	assert_has(ids, SyntaxColorStore.CAT_DOC_COMMENT)
+	assert_contains(SyntaxColorCatalog.describe(SyntaxColorStore.CAT_DOC_COMMENT), "Doc comments")

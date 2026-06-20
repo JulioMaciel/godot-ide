@@ -55,7 +55,11 @@ static func create(doc_text: String = "", project_classes: PackedStringArray = P
 	highlighter.add_color_region("&'", "'", string_name_color)
 	highlighter.add_color_region("\"", "\"", string_color)
 	highlighter.add_color_region("'", "'", string_color)
-	highlighter.add_color_region("#", "", ThemeProvider.COMMENT, true)
+	# Documentation comments (`##`) get their own colour, distinct from plain `#` comments.
+	# CodeHighlighter sorts regions by start-key length descending, so `##` is matched before
+	# `#` regardless of add order — a `##` line never falls through to the plain-comment colour.
+	highlighter.add_color_region("##", "", SyntaxColors.doc_comment_color(), true)
+	highlighter.add_color_region("#", "", SyntaxColors.comment_color(), true)
 	return highlighter
 
 static func _color_document_symbols(highlighter: CodeHighlighter, doc_text: String) -> void:

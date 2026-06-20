@@ -18,6 +18,8 @@ const CAT_CONSTANT := &"cat:constant"     # const names (gray-ish)
 const CAT_STRING := &"cat:string"         # String literals ("…")
 const CAT_STRING_NAME := &"cat:string_name" # StringName literals (&"…")
 const CAT_FUNCTION := &"cat:function"     # method calls
+const CAT_COMMENT := &"cat:comment"       # plain `#` comments
+const CAT_DOC_COMMENT := &"cat:doc_comment" # `##` documentation comments
 
 static func type_id(name: String) -> StringName:
 	return StringName(PREFIX_TYPE + name)

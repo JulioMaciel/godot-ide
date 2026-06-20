@@ -55,6 +55,18 @@ func test_string_name_color_override() -> void:
 	assert_eq(SyntaxColors.string_color(), ThemeProvider.STRING)  # String untouched
 
 
+func test_comment_vs_doc_comment_default_distinct() -> void:
+	assert_eq(SyntaxColors.comment_color(), ThemeProvider.COMMENT)
+	assert_eq(SyntaxColors.doc_comment_color(), ThemeProvider.DOC_COMMENT)
+	assert_ne(SyntaxColors.comment_color(), SyntaxColors.doc_comment_color())
+
+
+func test_doc_comment_color_override() -> void:
+	SyntaxColorStore.set_color(SyntaxColorStore.CAT_DOC_COMMENT, Color(1, 0, 0))
+	assert_eq(SyntaxColors.doc_comment_color(), Color(1, 0, 0))
+	assert_eq(SyntaxColors.comment_color(), ThemeProvider.COMMENT)  # plain comment untouched
+
+
 func test_has_user_override_false_by_default() -> void:
 	assert_false(SyntaxColors.has_user_override("Creature"))
 
