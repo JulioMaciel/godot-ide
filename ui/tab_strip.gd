@@ -17,8 +17,6 @@ var _color_resolver := Callable()
 ## Drag payload key (a tab being dragged carries its document path); see _get_drag_data.
 const DRAG_TAB_KEY := &"tab_path"
 const _SWATCH_SIZE := 10
-# Cache of swatch textures by colour (shared across strips) so we don't rebuild a tiny image per tab.
-static var _swatch_cache: Dictionary[Color, ImageTexture] = {}
 
 func _ready() -> void:
 	tab_close_display_policy = TabBar.CLOSE_BUTTON_SHOW_NEVER  # middle-click closes (see _gui_input)
@@ -93,13 +91,7 @@ func _apply_color_icon(idx: int, path: String) -> void:
 	set_tab_icon_max_width(idx, _SWATCH_SIZE)
 
 static func _swatch(color: Color) -> ImageTexture:
-	if _swatch_cache.has(color):
-		return _swatch_cache[color]
-	var image := Image.create(_SWATCH_SIZE, _SWATCH_SIZE, false, Image.FORMAT_RGBA8)
-	image.fill(color)
-	var texture := ImageTexture.create_from_image(image)
-	_swatch_cache[color] = texture
-	return texture
+	return ColorSwatch.texture(color, _SWATCH_SIZE)
 
 func remove_document(path: String) -> void:
 	var idx := _paths.find(path)

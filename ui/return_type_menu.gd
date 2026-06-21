@@ -10,12 +10,15 @@ var _actions: Array[Callable] = []
 func _ready() -> void:
 	id_pressed.connect(_on_id_pressed)
 
-## Populates and shows the picker at a screen position. `labels[i]` ↔ `actions[i]`.
-func show_types(labels: Array[String], actions: Array[Callable], screen_pos: Vector2i) -> void:
+## Populates and shows the picker at a screen position. `labels[i]` ↔ `colors[i]` ↔ `actions[i]`.
+## PopupMenu can't tint item text per-row, so each type's syntax colour is shown as a leading swatch
+## icon (the same colour cue the editor paints the token with) — see ColorSwatch.
+func show_types(labels: Array[String], colors: PackedColorArray, actions: Array[Callable], screen_pos: Vector2i) -> void:
 	clear()
 	_actions = actions
 	for i in labels.size():
-		add_item(labels[i], i)  # id == index into _actions
+		var color: Color = colors[i] if i < colors.size() else Color.WHITE
+		add_icon_item(ColorSwatch.texture(color), labels[i], i)  # id == index into _actions
 	reset_size()
 	position = screen_pos
 	popup()

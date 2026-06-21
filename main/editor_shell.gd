@@ -930,11 +930,26 @@ func _show_return_type_menu(view: CodeEditorView, line: int, screen_pos: Vector2
 		_engine.strenum_class_names(),
 		_engine.inner_strenum_names())
 	var labels: Array[String] = []
+	var colors := PackedColorArray()
 	var actions: Array[Callable] = []
 	for opt in opts:
 		labels.append(str(opt.label))
+		colors.append(_return_type_color(opt))
 		actions.append(_apply_return_type.bind(view, line, str(opt.type), str(opt.default)))
-	_return_type_menu.show_types(labels, actions, Vector2i(screen_pos))
+	_return_type_menu.show_types(labels, colors, actions, Vector2i(screen_pos))
+
+## The editor syntax colour for a return-type option (per-name override → category → default), so the
+## picker swatches each entry like the editor paints that token. Mirrors GdScriptHighlighterFactory.
+func _return_type_color(opt: Dictionary) -> Color:
+	match int(opt.kind):
+		ReturnTypeCatalog.Kind.ENUM:
+			return SyntaxColors.enum_color(str(opt.label))
+		ReturnTypeCatalog.Kind.CLASS:
+			return SyntaxColors.user_class_color(str(opt.label))
+		ReturnTypeCatalog.Kind.STRENUM:
+			return SyntaxColors.strenum_color(str(opt.label))
+		_:
+			return SyntaxColors.type_color(str(opt.type))  # BUILTIN, incl. void
 
 ## Applies a chosen return type to the func on `line`: swaps the `-> Type`, then (when the body has no
 ## `return` yet) appends `return <default>`. One whole-buffer edit so the document/lint stay in sync.

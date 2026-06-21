@@ -102,6 +102,16 @@ gated by **`editor/force_return_type`** (default on):
 (the Enter-trigger + right-click wiring are integration paths, covered indirectly like the other
 sugars). Full suite 451/451 green; EXE rebuilt.
 
+**Follow-up — picker entries coloured by syntax colour.** Each menu entry now carries the editor's
+colour for that type (per-name override → category → default), so the list reads like the script.
+`PopupMenu` can't tint item text per-row (only a menu-wide `font_color`), so — like the tab swatches —
+the colour is shown as a **leading square swatch icon** (`add_icon_item`). `ReturnTypeCatalog` options
+gained a `kind` (BUILTIN/ENUM/CLASS/STRENUM; void counts as BUILTIN — the highlighter lists `void`
+under `_TYPES`); `editor_shell._return_type_color` maps `kind` → `SyntaxColors.{type,enum,user_class,
+strenum}_color`. The swatch texture builder was extracted from `TabStrip` into a shared, cached
+`theme/color_swatch.gd` (`ColorSwatch.texture(color, size)`); `TabStrip._swatch` now delegates to it.
+Full suite 457/457 green; EXE rebuilt.
+
 ---
 
 ## 2026-06-21 — typed var-value shorthand (`var x 9 ` → `var x: int = 9`); vector sugar folded in

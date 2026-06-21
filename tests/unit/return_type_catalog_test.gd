@@ -11,35 +11,42 @@ func test_options_order_and_contents() -> void:
 	var inner := PackedStringArray(["Enums.Rarity"])
 	var opts := ReturnTypeCatalog.options(enum_members, classes, top, inner)
 
-	# void leads the list.
+	# void leads the list (coloured as a builtin type, like the editor).
 	assert_eq(opts[0]["label"], "void")
 	assert_eq(opts[0]["type"], "void")
 	assert_eq(opts[0]["default"], "")
+	assert_eq(opts[0]["kind"], ReturnTypeCatalog.Kind.BUILTIN)
 
 	var int_opt := _find(opts, "int")
 	assert_eq(int_opt["type"], "int")
 	assert_eq(int_opt["default"], "0")
+	assert_eq(int_opt["kind"], ReturnTypeCatalog.Kind.BUILTIN)
 
 	assert_eq(_find(opts, "StringName")["default"], "&\"\"")
 
 	# Variant is excluded — the feature forces concrete types.
 	assert_empty(_find(opts, "Variant"))
 
-	# Current-file enum → first-member default.
+	# Current-file enum → first-member default, enum colour.
 	var mood := _find(opts, "Mood")
 	assert_eq(mood["type"], "Mood")
 	assert_eq(mood["default"], "Mood.HAPPY")
+	assert_eq(mood["kind"], ReturnTypeCatalog.Kind.ENUM)
 
-	# Plain project class → null default.
-	assert_eq(_find(opts, "Player")["default"], "null")
+	# Plain project class → null default, class colour.
+	var player := _find(opts, "Player")
+	assert_eq(player["default"], "null")
+	assert_eq(player["kind"], ReturnTypeCatalog.Kind.CLASS)
 
-	# Strenum holder → listed as StringName, not as a plain class.
+	# Strenum holder → listed as StringName, not as a plain class; strenum colour.
 	var quality := _find(opts, "Quality")
 	assert_eq(quality["type"], "StringName")
 	assert_eq(quality["default"], "&\"\"")
+	assert_eq(quality["kind"], ReturnTypeCatalog.Kind.STRENUM)
 
 	# Inner (qualified) strenum likewise maps to StringName.
 	assert_eq(_find(opts, "Enums.Rarity")["type"], "StringName")
+	assert_eq(_find(opts, "Enums.Rarity")["kind"], ReturnTypeCatalog.Kind.STRENUM)
 
 
 func test_enum_without_members_defaults_to_zero() -> void:
