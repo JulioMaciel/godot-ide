@@ -61,7 +61,6 @@ var _session := SessionStore.new()
 var _carets: Dictionary[String, Vector2i] = {}
 var _closed_tabs := ClosedTabsHistory.new()
 var _nav := NavigationTracker.new()
-var _navigating_history: bool = false  # true while jumping via Navigate Back/Forward — suppresses re-marking
 var _restoring: bool = false
 # Timestamp of the last lone-Ctrl tap, for the double-tap-Ctrl comment gesture (0 = no pending tap).
 var _last_ctrl_tap_ms: int = 0
@@ -404,6 +403,18 @@ func _register_group(group: EditorGroup) -> void:
 	group.tab_strip.tab_context_requested.connect(_on_tab_context.bind(group))
 	group.tab_dropped.connect(_on_tab_dropped)
 
+## A view in `group` took keyboard focus (clicked into, or grab_focus on activation). Marks its group
+## as active AND reports its location to the navigation tracker — so focusing a DIFFERENT split panel
+## (which doesn't change that panel's active document, hence fires no active_document_changed) still
+## counts as a navigation. Tab switches reach the tracker via _on_active_changed; this covers the
+## click-into-another-panel case so Back/Forward spans panels, not just the primary one.
+func _on_view_focus_entered(group: EditorGroup) -> void:
+	_set_active_group(group)
+	if group.active_view != null and group.active_view.document != null \
+			and not _is_doc_path(group.active_view.document.path):
+		var view := group.active_view
+		_nav.note(view.document.path, Vector2i(view.get_caret_line(), view.get_caret_column()))
+
 ## Marks `group` as the focused group (its `active_view` is the globally focused view). Status bar
 ## follows; no grab_focus here (callers / focus_entered drive focus to avoid re-entrancy).
 func _set_active_group(group: EditorGroup) -> void:
@@ -531,12 +542,12 @@ func _on_document_closed(path: String, group: EditorGroup) -> void:
 			_set_active_group(_tree.any_group())
 
 func _on_active_changed(doc: EditorDocument, group: EditorGroup) -> void:
-	# Feed the navigation tracker first: it records the location being LEFT (its own remembered
-	# "current", not the outgoing view — which preview-tab replacement may already have freed).
-	# Doc-page tabs keep `current` unchanged, so leaving one returns to the last real file. The mark
-	# is suppressed during session restore and while a Back/Forward jump is itself in flight.
+	# Feed the navigation tracker the now-focused location (a tab switch is a jump it records). It
+	# keeps its own "current" rather than reading the outgoing view, which preview-tab replacement may
+	# already have freed. Doc-page tabs are skipped, so leaving one returns to the last real file.
+	# Recording is suppressed during session restore and Back/Forward jumps (see set_suppressed).
 	if not _is_doc_path(doc.path):
-		_nav.on_activated(doc.path, _carets.get(doc.path, Vector2i.ZERO), _restoring or _navigating_history)
+		_nav.note(doc.path, _carets.get(doc.path, Vector2i.ZERO))
 	if group.active_view != null:
 		group.active_view.visible = false
 		group.active_view = null
@@ -583,7 +594,7 @@ func _create_view(doc: EditorDocument, group: EditorGroup) -> CodeEditorView:
 	view.trait_import_requested.connect(_trait.offer_imports)
 	view.trait_expand_requested.connect(_trait.expand_import)
 	view.context_menu_requested.connect(_on_editor_context.bind(view))
-	view.focus_entered.connect(_set_active_group.bind(group))
+	view.focus_entered.connect(_on_view_focus_entered.bind(group))
 	view.drop_received.connect(_on_view_drop_received.bind(group))
 	view.set_trait_provider(_trait.trait_names)
 	view.set_hover_provider(_hover_card_bbcode.bind(view))
@@ -621,10 +632,9 @@ func _on_view_drop_received(global_pos: Vector2, path: String, group: EditorGrou
 func _on_view_caret_moved(doc: EditorDocument, line: int, column: int) -> void:
 	_status_bar.set_caret_position(line, column)
 	_carets[doc.path] = Vector2i(line, column)
-	# Keep the navigation tracker's "leaving" caret current, so Back records the exact spot even after
-	# this view is freed (preview-tab replacement erases `_carets[path]` on close, but the tracker holds
-	# its own copy).
-	_nav.on_caret_moved(doc.path, Vector2i(line, column))
+	# Feed every caret move to the tracker: it follows small moves and records a back-history entry on
+	# a large same-file jump (e.g. click far away / Page Down / go-to-def in the same file).
+	_nav.note(doc.path, Vector2i(line, column))
 
 func _on_view_edited(doc: EditorDocument) -> void:
 	if doc.path == _active_group.preview_path:
@@ -1131,6 +1141,7 @@ func _restore_last_project() -> void:
 func _restore_session() -> void:
 	_session.load_session()
 	_restoring = true
+	_nav.set_suppressed(true)  # restoring tabs isn't navigation — don't seed back-history with it
 	if _session.has_layout():
 		_restore_layout(_session.layout(), _active_group)
 	else:
@@ -1140,6 +1151,7 @@ func _restore_session() -> void:
 	var active := _session.active_file()
 	if _tree.has_path(active):
 		_focus_path(active)
+	_nav.set_suppressed(false)
 
 ## Rebuilds one layout node into `group`: a split node splits `group` and recurses; a leaf opens its
 ## files (in tab order) into `group` and restores its active tab.
@@ -1558,14 +1570,12 @@ func _write_file(path: String, text: String) -> void:
 		file.store_string(text)
 		file.close()
 
-## Opens (or focuses) `path` and places the caret at `line` (used by F12 + project search).
+## Opens (or focuses) `path` and places the caret at `line` (used by F12 + project search + problems).
 func _focus_location(path: String, line: int) -> void:
-	# A same-file jump never fires active_document_changed (the doc is already active), so the tracker's
-	# on_activated never runs for it — record the pre-jump spot explicitly. A cross-file jump opens/
-	# focuses below → active_document_changed → on_activated records it (so it isn't recorded twice).
-	if _active_group.active_view != null and _active_group.active_view.document != null \
-			and _active_group.active_view.document.path == path:
-		_nav.record_current()
+	# Explicit navigation — always record the pre-jump location (so it's undoable even over a short
+	# same-file hop), then suppress so landing the caret doesn't also record the destination.
+	_nav.record_current()
+	_nav.set_suppressed(true)
 	if not _tree.has_path(path):
 		_open_new_tab(path)
 	else:
@@ -1577,15 +1587,17 @@ func _focus_location(path: String, line: int) -> void:
 		view.center_viewport_to_caret()
 		view.grab_focus()
 		DebugLog.line("[focus] %s:%d" % [path, line])
+	_nav.set_suppressed(false)
 
 ## Navigate Back/Forward: pops the tracker's history in `go_back`'s direction (it pushes the current
-## location onto the opposite stack) and jumps to the result. No-op when that direction is empty.
-## Guards `_navigating_history` so the resulting active-document change doesn't re-record the jump.
+## location onto the opposite stack) and jumps to the result — focusing whichever panel holds the
+## target (cross-panel), or opening it in the active panel if not open anywhere. No-op when that
+## direction is empty. Suppresses recording so the resulting cursor events don't re-record the jump.
 func _jump_to_history(go_back: bool) -> void:
 	var point: FocusPoint = _nav.back() if go_back else _nav.forward()
 	if point == null or point.path.is_empty():
 		return
-	_navigating_history = true
+	_nav.set_suppressed(true)
 	if not _tree.has_path(point.path):
 		_open_new_tab(point.path)
 	else:
@@ -1597,7 +1609,7 @@ func _jump_to_history(go_back: bool) -> void:
 		view.center_viewport_to_caret()
 		view.grab_focus()
 		_carets[point.path] = point.caret
-	_navigating_history = false
+	_nav.set_suppressed(false)
 
 ## Applies the settings that affect already-built UI live (toggles read on demand
 ## elsewhere need no action here).

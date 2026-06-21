@@ -1967,3 +1967,46 @@ catch it. Fix: defer by `view.get_instance_id()` (an int) and resolve it inside 
 regression test `test_freed_view_before_deferred_rewrite_does_not_error` (frees the view between
 scheduling and the deferred fire; before the fix it logged the SCRIPT ERROR). Full suite (356) green;
 parse clean; EXE rebuilt.
+
+## 2026-06-20 — Navigate Back/Forward redesigned to the VSCode/Rider model (intra-file + cross-panel)
+
+The prior fix made history record on document switches, but the user reported it still felt wrong:
+it (1) ignored cursor jumps *within* the same tab, and (2) only considered the primary panel — both
+unlike VSCode/Rider. The earlier tests passed because they asserted the implementation, not the
+intended behaviour; the new tests below encode the behaviour so it can't regress.
+
+**`NavigationTracker` rewritten** around the VSCode/Rider "significant move" model. It keeps a single
+"current location" (path + caret) fed by `note(path, caret)` from *every* cursor event of whichever
+view is focused in *any* panel, and records a back-history entry when the move is a **jump**:
+- a different file/tab/panel (any distance), or
+- a same-file caret move of `>= JUMP_LINE_THRESHOLD` (10) lines.
+Small line-by-line moves just follow the cursor (no noise); a run of small moves that *accumulates*
+past the threshold still doesn't record (distance is measured against the immediately-previous
+position, not a distant anchor — matches VSCode). `set_suppressed(true/false)` brackets programmatic
+jumps (Back/Forward, F12, search, session restore) so the resulting cursor events update "current"
+without recording. `record_current()` force-records for explicit nav commands (F12/search) even over
+a short hop.
+
+**Shell wiring (`editor_shell.gd`):**
+- `_on_view_caret_moved` → `_nav.note(...)` (this is what now captures intra-file jumps);
+- `_on_active_changed` → `_nav.note(...)` (tab switches);
+- **new** `_on_view_focus_entered(group)` replaces the bare `focus_entered → _set_active_group`
+  binding: focusing a *different split panel* doesn't change that panel's active document (so fires
+  no `active_document_changed`), so this notes the newly-focused view's location — that's what makes
+  Back/Forward span panels, gap #2;
+- `_focus_location` (F12/search/problems) → `record_current()` + suppress around the jump;
+- `_jump_to_history(go_back)` → `_nav.back()/forward()`, then `_focus_path` focuses whichever panel
+  holds the target (cross-panel) or opens it in the active panel; suppressed so it doesn't re-record;
+- `_restore_session` brackets the restore in `set_suppressed` (restoring tabs isn't navigation).
+Removed the `_navigating_history` bool (the tracker owns suppression now).
+
+**Verified** end-to-end in a real window through the genuine pipeline (self-driving hook, removed
+after): intra-file caret 5→60 then Back → returns to line 5; and with a split, focus panel A then
+Back → focuses the file in panel B. New `tests/unit/navigation_tracker_test.gd` rewritten to 9
+behaviour specs — `test_large_same_file_jump_records_origin` (gap #1),
+`test_switching_file_or_panel_records_origin` (gap #2), plus threshold/no-noise/suppression/round-trip
+cases that would have caught the original miss. Full suite (357) green; parse clean; EXE rebuilt.
+
+_The user has bound Navigate Back/Forward to Mouse 4/5 via the (now-working) Settings capture box —
+confirmed in their `settings.cfg` and left untouched. Those triggers reach `_input` and dispatch
+correctly; the only thing that had been missing was the history for them to act on._

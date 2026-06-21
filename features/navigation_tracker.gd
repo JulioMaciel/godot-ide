@@ -1,46 +1,62 @@
 class_name NavigationTracker
 extends RefCounted
-## Bridges "active document changed" events to a NavigationHistory for the Navigate Back/Forward
-## shortcuts. It remembers the currently-active location (path + caret) and, on each switch, records
-## the one being LEFT into back-history.
+## Bridges editor cursor activity to a NavigationHistory for Navigate Back/Forward, following the
+## VSCode/Rider model: history records cursor JUMPS, not every keystroke. A jump is a switch to a
+## different file/tab/panel, OR a large caret move within the same file (>= JUMP_LINE_THRESHOLD
+## lines); small line-by-line moves just follow the cursor. The shell feeds `note()` from every
+## cursor event of whichever view is focused — in ANY split panel — so the history spans panels and
+## intra-file positions, not just the primary panel's tab switches.
 ##
-## Why it tracks its own "current" instead of reading the live editor view: opening a file in the
-## single reusable preview tab CLOSES (frees) the previously-previewed view *before* the new document
-## activates — so by the time the switch fires, the outgoing view is already gone. Keeping the leaving
-## location here (updated as the caret moves) makes recording independent of the view's lifetime.
+## It keeps its own "current location" (path + caret) rather than reading a live view, so a recorded
+## point survives the originating view being freed (preview-tab replacement frees the outgoing view
+## before the new document activates).
+
+## A same-file caret move of at least this many lines counts as a jump worth recording; smaller moves
+## (typing, arrowing) just follow the cursor. Mirrors the "significant move" heuristic of VSCode/Rider.
+const JUMP_LINE_THRESHOLD := 10
 
 var _history := NavigationHistory.new()
-var _current_path: String = ""
-var _current_caret: Vector2i = Vector2i.ZERO
+var _path: String = ""
+var _caret: Vector2i = Vector2i.ZERO
+var _suppressed: bool = false
 
-## Keeps the live caret of the active document so the leaving location is recorded accurately even
-## after that document's view is freed (preview-tab replacement). No-op for non-active documents.
-func on_caret_moved(path: String, caret: Vector2i) -> void:
-	if path == _current_path:
-		_current_caret = caret
+## True while the shell performs a programmatic jump (Back/Forward, F12, search result, session
+## restore): the resulting cursor events update the tracked location WITHOUT recording new history.
+func set_suppressed(suppressed: bool) -> void:
+	_suppressed = suppressed
 
-## Call when the active document changes to `path`. Records the previously-active location into
-## back-history first (unless `suppress` — a history jump or session restore in progress, neither of
-## which is a user navigation). Always updates the tracked "current" so the next switch records this.
-func on_activated(path: String, caret: Vector2i, suppress: bool) -> void:
-	if not suppress and not _current_path.is_empty() and _current_path != path:
-		_history.mark(_current_path, _current_caret)
-	_current_path = path
-	_current_caret = caret
+## Reports the current focused location — from a caret move, a tab switch, or a panel focus change.
+## Records the previous location into back-history when this is a jump (a different file, or a
+## same-file move of >= JUMP_LINE_THRESHOLD lines); a small same-file move just follows the cursor.
+func note(path: String, caret: Vector2i) -> void:
+	if path.is_empty():
+		return
+	if _path.is_empty():            # first location seen — nothing to record from yet
+		_path = path
+		_caret = caret
+		return
+	if path == _path:
+		if caret == _caret:
+			return                  # no movement
+		if absi(caret.x - _caret.x) < JUMP_LINE_THRESHOLD:
+			_caret = caret          # small same-file move — just follow the cursor
+			return
+	if not _suppressed:
+		_history.mark(_path, _caret)   # a jump: record where we came FROM
+	_path = path
+	_caret = caret
 
-## Explicitly record the current location — for a same-file jump (e.g. F12 to a definition in the
-## same file) that changes the caret without firing an active-document change.
+## Forces a record of the current location regardless of jump distance — for explicit navigation
+## commands (F12 / search result) that should always be undoable even over a short same-file hop.
 func record_current() -> void:
-	if not _current_path.is_empty():
-		_history.mark(_current_path, _current_caret)
+	if not _path.is_empty():
+		_history.mark(_path, _caret)
 
-## Pops the previous location (null when none), pushing the current one onto forward-history.
 func back() -> FocusPoint:
-	return _history.back(_current_path, _current_caret)
+	return _history.back(_path, _caret)
 
-## Pops the next location (null when none), pushing the current one onto back-history.
 func forward() -> FocusPoint:
-	return _history.forward(_current_path, _current_caret)
+	return _history.forward(_path, _caret)
 
 func can_go_back() -> bool:
 	return _history.can_go_back()
