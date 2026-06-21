@@ -14,10 +14,12 @@ signal totals_changed(errors: int, warnings: int)
 const _LINT_DEBOUNCE := 0.4
 
 var _checker: GdScriptChecker
+var _engine: CompletionEngine                    # supplies strenum binding for the arg validator
 var _compiler: Dictionary[String, Array] = {}   # file -> Array[Diagnostic] (errors)
 var _lint: Dictionary[String, Array] = {}        # file -> Array[Diagnostic] (warnings)
 var _trait: Dictionary[String, Array] = {}       # file -> Array[Diagnostic] (trait collisions)
 var _shadow: Dictionary[String, Array] = {}      # file -> Array[Diagnostic] (shadowed-name errors)
+var _strenum: Dictionary[String, Array] = {}     # file -> Array[Diagnostic] (strenum-arg warnings)
 
 var _lint_timer: Timer
 var _pending_lint_path: String = ""
@@ -31,6 +33,11 @@ func setup(checker: GdScriptChecker) -> void:
 	_lint_timer.wait_time = _LINT_DEBOUNCE
 	_lint_timer.timeout.connect(_run_pending_lint)
 	add_child(_lint_timer)
+
+## Supplies the completion engine the strenum-argument validator needs (binding + member resolution).
+## Optional: without it the strenum source stays empty.
+func set_strenum_engine(engine: CompletionEngine) -> void:
+	_engine = engine
 
 # --- Compiler (subprocess) --------------------------------------------------
 
@@ -57,6 +64,7 @@ func _run_pending_lint() -> void:
 		return
 	if _lint_enabled():
 		_store(_lint, _pending_lint_path, GdLinter.lint(_pending_lint_text))
+		_store(_strenum, _pending_lint_path, StrenumArgLint.check(_pending_lint_text, _engine))
 	if _traits_enabled():
 		_store(_trait, _pending_lint_path, TraitCollision.check(_pending_lint_text))
 	if _shadow_enabled():
@@ -69,6 +77,7 @@ func _run_pending_lint() -> void:
 func lint_now(abs_path: String, text: String) -> void:
 	if _lint_enabled():
 		_store(_lint, abs_path, GdLinter.lint(text))
+		_store(_strenum, abs_path, StrenumArgLint.check(text, _engine))
 	if _shadow_enabled():
 		_store(_shadow, abs_path, ShadowLint.check(text))
 
@@ -96,6 +105,8 @@ func all_diagnostics() -> Array[Diagnostic]:
 		paths[path] = true
 	for path in _shadow:
 		paths[path] = true
+	for path in _strenum:
+		paths[path] = true
 	var out: Array[Diagnostic] = []
 	for path in paths:
 		out.append_array(_merged(path))
@@ -108,6 +119,7 @@ func clear_file(file_path: String) -> void:
 	had = _lint.erase(file_path) or had
 	had = _trait.erase(file_path) or had
 	had = _shadow.erase(file_path) or had
+	had = _strenum.erase(file_path) or had
 	if had:
 		file_diagnostics_changed.emit(file_path, [] as Array[Diagnostic])
 		_emit_totals()
@@ -123,6 +135,9 @@ func clear_traits() -> void:
 
 func clear_shadow() -> void:
 	_clear_source(_shadow)
+
+func clear_strenum() -> void:
+	_clear_source(_strenum)
 
 # --- Internals --------------------------------------------------------------
 
@@ -150,6 +165,8 @@ func _merged(file_path: String) -> Array[Diagnostic]:
 	for diag in _trait.get(file_path, []):
 		out.append(diag)
 	for diag in _shadow.get(file_path, []):
+		out.append(diag)
+	for diag in _strenum.get(file_path, []):
 		out.append(diag)
 	return out
 

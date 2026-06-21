@@ -521,6 +521,38 @@ func _qualify_current_enum(text: String, enum_name: String) -> String:
 
 # --- Call-argument strenum binding --------------------------------------------
 
+## The qualified strenum the argument at this caret should be (`Enums.Quality`), or "" when the
+## caret isn't an argument bound to a strenum. Public so the argument validator lint can reuse it.
+func expected_strenum_at(text: String, line: int, column: int) -> String:
+	var ctx := _argument_context(_line_prefix(text, line, column))
+	if ctx.is_empty():
+		return ""
+	var resolved := _resolve_call(text, ctx)
+	var params: Array = resolved.get("params", [])
+	var arg_index: int = ctx.get("arg_index", -1)
+	if arg_index < 0 or arg_index >= params.size():
+		return ""
+	var param: Dictionary = params[arg_index]
+	var ptype: String = param.get("type", "")
+	if ptype != "" and ptype != "StringName":
+		return ""
+	var owner_source: String = resolved.get("source", "")
+	var fn_name: String = ctx.get("func_name", "")
+	var param_name: String = param.get("name", "")
+	return _param_strenum(owner_source, fn_name, param_name)
+
+## True when `qualified` names a known string-enum (top-level holder or inner-class holder).
+func is_known_strenum(qualified: String) -> bool:
+	return _is_known_strenum(qualified)
+
+## The valid member leaf names of strenum `qualified` (its `const X: StringName` set).
+func strenum_member_values(qualified: String) -> PackedStringArray:
+	var out := PackedStringArray()
+	for m in _all_members(qualified):
+		if m.type_name == "StringName":
+			out.append(m.text)
+	return out
+
 ## If the caret sits in a call's argument list, returns {func_name, receiver, arg_index}; else {}.
 ## Scans left from the caret balancing brackets to the call's unmatched `(`; bails inside an
 ## array/dict literal (an unmatched `[`/`{` first).

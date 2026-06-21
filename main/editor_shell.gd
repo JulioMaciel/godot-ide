@@ -148,6 +148,7 @@ func _setup_diagnostics() -> void:
 	_diagnostics = DiagnosticsController.new()
 	add_child(_diagnostics)
 	_diagnostics.setup(_checker)
+	_diagnostics.set_strenum_engine(_engine)  # _setup_intel() ran first, so _engine exists
 	_diagnostics.file_diagnostics_changed.connect(_on_file_diagnostics)
 	_diagnostics.totals_changed.connect(_status_bar.set_problem_count)
 	_problems_panel.problem_activated.connect(_focus_location)
