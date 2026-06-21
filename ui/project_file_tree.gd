@@ -137,6 +137,26 @@ func _recolor_children(parent: TreeItem, depth: int) -> void:
 func root_dir() -> String:
 	return _root_dir
 
+## The colour currently shown for a folder row (a user override or the depth "rainbow" fallback) —
+## used to pre-seed the colour picker so it opens on what the user actually sees, not a fixed default.
+func current_color_of(dir_path: String) -> Color:
+	var item := _find_dir_item(get_root(), dir_path)
+	return item.get_custom_color(0) if item != null else Color.WHITE
+
+func _find_dir_item(parent: TreeItem, dir_path: String) -> TreeItem:
+	if parent == null:
+		return null
+	var child := parent.get_first_child()
+	while child != null:
+		if _path_of(child).is_empty():  # folder row
+			if _dir_path_of(child) == dir_path:
+				return child
+			var found := _find_dir_item(child, dir_path)
+			if found != null:
+				return found
+		child = child.get_next()
+	return null
+
 ## When true, user-hidden paths still render (dimmed) instead of being filtered out.
 func set_show_hidden(value: bool) -> void:
 	if _show_hidden == value:

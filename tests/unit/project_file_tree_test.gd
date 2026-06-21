@@ -69,6 +69,23 @@ func test_recolor_reflects_new_folder_color() -> void:
 	assert_ne(_find_leaf("sub").get_custom_color(0), default_colour)
 
 
+func test_current_color_of_matches_rendered_row_with_no_override() -> void:
+	_tree.set_root(ROOT)
+	assert_eq(_tree.current_color_of(ROOT + "/sub"), _find_leaf("sub").get_custom_color(0))
+
+
+func test_current_color_of_reports_override() -> void:
+	var folder_colour := Color(0.2, 0.6, 1.0)  # round-trips exactly through the hex-string store
+	FolderColorStore.set_color(ROOT + "/sub", folder_colour)
+	_tree.set_root(ROOT)
+	assert_eq(_tree.current_color_of(ROOT + "/sub"), folder_colour)
+
+
+func test_current_color_of_unknown_path_is_white() -> void:
+	_tree.set_root(ROOT)
+	assert_eq(_tree.current_color_of(ROOT + "/missing"), Color.WHITE)
+
+
 func _find_leaf(basename: String) -> TreeItem:
 	var root := _tree.get_root()
 	if root == null:

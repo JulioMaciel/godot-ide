@@ -47,6 +47,16 @@ User request: right-click a folder row in the left FileSystem panel and change i
   values like `0.9`/`0.5` don't and produced a flaky-looking off-by-a-rounding-step failure during
   development). Full suite (502 cases) green; parse clean; EXE rebuilt.
 
+**Follow-up fix (same day):** the picker opened pre-seeded with `ThemeProvider.TYPE` for a folder
+with no override — not what that folder actually shows (the depth "rainbow" colour, which varies by
+nesting level). New `ProjectFileTree.current_color_of(dir_path)` looks up the folder's live
+`TreeItem` and returns its actual `get_custom_color(0)` (override or rainbow fallback alike), so the
+dialog now always opens on what the user sees, not a guess. `_open_folder_color_dialog` in the shell
+now seeds from this instead of branching on `FolderColorStore.has_color`. 3 new test cases
+(`test_current_color_of_matches_rendered_row_with_no_override`,
+`test_current_color_of_reports_override`, `test_current_color_of_unknown_path_is_white`). Full suite
+(505 cases) green; parse clean; EXE rebuilt.
+
 ## 2026-06-21 — drag-and-drop reorder/grouping for the return-type list editor
 
 Follow-up to the customizable return-type picker (below): "refine the UI, enable drag and drop to

@@ -801,8 +801,7 @@ func _toggle_hidden(path: String) -> void:
 
 func _open_folder_color_dialog(path: String) -> void:
 	_pending_folder_color_path = path
-	var initial := FolderColorStore.color_of(path) if FolderColorStore.has_color(path) else ThemeProvider.TYPE
-	_folder_color_dialog.open("Folder Colour", "Colour for folder '%s':" % path.get_file(), initial)
+	_folder_color_dialog.open("Folder Colour", "Colour for folder '%s':" % path.get_file(), _file_tree.current_color_of(path))
 
 ## Live preview as the user drags the picker: stage the colour in the store's transient (non-persisted)
 ## layer and repaint the tree, so it shows the change without committing it to disk.
