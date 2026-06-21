@@ -14,8 +14,14 @@ static var _re_enum := RegEx.create_from_string("^\\s*enum\\s+([A-Za-z_]\\w*)")
 static var _re_signal := RegEx.create_from_string("^\\s*signal\\s+([A-Za-z_]\\w*)")
 static var _re_enum_block := RegEx.create_from_string("(?s)enum\\s+([A-Za-z_]\\w*)\\s*\\{([^}]*)\\}")
 static var _re_leading_ident := RegEx.create_from_string("^[A-Za-z_]\\w*")
-# The signature line StringEnumExpander emits, used to recognise a generated string-enum holder.
-static var _re_strenum_holder := RegEx.create_from_string("(?m)^\\s*const\\s+all\\s*:\\s*Array\\[StringName\\]\\s*=")
+# The signature line StringEnumExpander emits, used to recognise a generated (top-level) string-enum
+# holder. Anchored at column 0 so an indented inner-class `const all` (the Enums.Quality form) is not
+# mistaken for a top-level holder.
+static var _re_strenum_holder := RegEx.create_from_string("(?m)^const\\s+all\\s*:\\s*Array\\[StringName\\]\\s*=")
+# An inner class declaration (`class Quality:`); its members live in the indented block below.
+static var _re_inner_class := RegEx.create_from_string("^\\s*class\\s+([A-Za-z_]\\w*)\\s*:")
+# A `const X: StringName` line — marks an inner class as a string-enum (the Enums.Quality.Rare form).
+static var _re_strenum_const := RegEx.create_from_string("^\\s*const\\s+[A-Za-z_]\\w*\\s*:\\s*StringName\\b")
 
 static func extends_base(text: String) -> String:
 	for line in text.split("\n"):
@@ -40,26 +46,89 @@ static func declared_class_name(text: String) -> String:
 static func local_symbols(text: String) -> Array[CompletionItem]:
 	var items: Array[CompletionItem] = []
 	for line in text.split("\n"):
-		var fm := _re_func.search(line)
-		if fm != null:
-			items.append(CompletionItem.new(fm.get_string(1), CompletionItem.Kind.FUNCTION, "", fm.get_string(2), CompletionItem.LOC_LOCAL))
-			continue
-		var vm := _re_var.search(line)
-		if vm != null:
-			items.append(CompletionItem.new(vm.get_string(1), CompletionItem.Kind.VARIABLE, "", vm.get_string(2), CompletionItem.LOC_LOCAL))
-			continue
-		var cm := _re_const.search(line)
-		if cm != null:
-			items.append(CompletionItem.new(cm.get_string(1), CompletionItem.Kind.CONSTANT, "", cm.get_string(2), CompletionItem.LOC_LOCAL))
-			continue
-		var em := _re_enum.search(line)
-		if em != null:
-			items.append(CompletionItem.new(em.get_string(1), CompletionItem.Kind.ENUM, "", "", CompletionItem.LOC_LOCAL))
-			continue
-		var sm := _re_signal.search(line)
-		if sm != null:
-			items.append(CompletionItem.new(sm.get_string(1), CompletionItem.Kind.SIGNAL, "", "", CompletionItem.LOC_LOCAL))
+		var sym := _line_symbol(line)
+		if sym != null:
+			items.append(sym)
 	return items
+
+## Top-level (column-0) declarations only — the direct members of a class. Excludes function-body
+## locals and inner-class members (those are reached via `Outer.Inner`), so external member completion
+## of a class lists just its own members plus its inner classes/enums.
+static func top_level_symbols(text: String) -> Array[CompletionItem]:
+	var items: Array[CompletionItem] = []
+	for line in text.split("\n"):
+		if not line.is_empty() and (line[0] == "\t" or line[0] == " "):
+			continue
+		var sym := _line_symbol(line)
+		if sym != null:
+			items.append(sym)
+	return items
+
+## The single symbol declared on `line` (inner class / func / var / const / enum / signal), or null.
+static func _line_symbol(line: String) -> CompletionItem:
+	var clsm := _re_inner_class.search(line)
+	if clsm != null:
+		return CompletionItem.new(clsm.get_string(1), CompletionItem.Kind.CLASS, "", "", CompletionItem.LOC_LOCAL)
+	var fm := _re_func.search(line)
+	if fm != null:
+		return CompletionItem.new(fm.get_string(1), CompletionItem.Kind.FUNCTION, "", fm.get_string(2), CompletionItem.LOC_LOCAL)
+	var vm := _re_var.search(line)
+	if vm != null:
+		return CompletionItem.new(vm.get_string(1), CompletionItem.Kind.VARIABLE, "", vm.get_string(2), CompletionItem.LOC_LOCAL)
+	var cm := _re_const.search(line)
+	if cm != null:
+		return CompletionItem.new(cm.get_string(1), CompletionItem.Kind.CONSTANT, "", cm.get_string(2), CompletionItem.LOC_LOCAL)
+	var em := _re_enum.search(line)
+	if em != null:
+		return CompletionItem.new(em.get_string(1), CompletionItem.Kind.ENUM, "", "", CompletionItem.LOC_LOCAL)
+	var sm := _re_signal.search(line)
+	if sm != null:
+		return CompletionItem.new(sm.get_string(1), CompletionItem.Kind.SIGNAL, "", "", CompletionItem.LOC_LOCAL)
+	return null
+
+## Names of inner classes (`class Foo:`) declared in the document.
+static func inner_classes(text: String) -> PackedStringArray:
+	var result := PackedStringArray()
+	for line in text.split("\n"):
+		var m := _re_inner_class.search(line)
+		if m != null:
+			result.append(m.get_string(1))
+	return result
+
+## Inner classes that are string-enum holders (declare at least one `const X: StringName`).
+static func inner_strenum_classes(text: String) -> PackedStringArray:
+	var result := PackedStringArray()
+	for name_str in inner_classes(text):
+		if _re_strenum_const.search(inner_class_body(text, name_str)) != null:
+			result.append(name_str)
+	return result
+
+## The indented body of inner class `name` (lines below `class name:` indented past it), or "".
+static func inner_class_body(text: String, name: String) -> String:
+	var header := RegEx.create_from_string("^(\\s*)class\\s+" + name + "\\s*:")
+	var class_indent := -1
+	var body := PackedStringArray()
+	for line in text.split("\n"):
+		if class_indent == -1:
+			var hm := header.search(line)
+			if hm != null:
+				class_indent = hm.get_string(1).length()
+			continue
+		if line.strip_edges().is_empty() or _indent_len(line) > class_indent:
+			body.append(line)
+		else:
+			break
+	return "\n".join(body)
+
+## Members declared inside inner class `name` (its consts/vars/funcs/…), or [].
+static func inner_class_members(text: String, name: String) -> Array[CompletionItem]:
+	return local_symbols(inner_class_body(text, name))
+
+static func _indent_len(line: String) -> int:
+	var n := 0
+	while n < line.length() and (line[n] == "\t" or line[n] == " "):
+		n += 1
+	return n
 
 ## The member name declared on a single line (func/var/const/enum/signal), or "" if the line
 ## declares no member. Used by collision detection to map a member to its exact line.

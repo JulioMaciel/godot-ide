@@ -424,7 +424,10 @@ func _collect_members(type_name: String, visited: Dictionary[String, bool]) -> A
 		return []
 	visited[type_name] = true
 	if type_name.contains("."):
-		return _enum_value_items(type_name)
+		# A dotted type is either a native `enum` (int values) or an inner-class string-enum
+		# (`Enums.Quality` → its `const X: StringName` members).
+		var enum_items := _enum_value_items(type_name)
+		return enum_items if not enum_items.is_empty() else _inner_strenum_members(type_name)
 	if ClassDB.class_exists(type_name):
 		return ClassDbIndex.members_of(type_name)
 	if BuiltinTypeMembers.has_type(type_name):
@@ -433,9 +436,10 @@ func _collect_members(type_name: String, visited: Dictionary[String, bool]) -> A
 	if path.is_empty():
 		return []
 	var source := _source_text(path)
-	var items := DocumentScanner.local_symbols(source)
+	var items := DocumentScanner.top_level_symbols(source)
 	for item in items:
-		if item.kind == CompletionItem.Kind.ENUM:
+		# Inner enums/classes are reached as `Owner.Member` — qualify so the next hop resolves them.
+		if item.kind == CompletionItem.Kind.ENUM or item.kind == CompletionItem.Kind.CLASS:
 			item.type_name = type_name + "." + item.text
 	var base := DocumentScanner.extends_base(source)
 	if base.is_empty():
@@ -456,6 +460,16 @@ func _enum_value_items(qualified: String) -> Array[CompletionItem]:
 	for value in values:
 		items.append(CompletionItem.new(value, CompletionItem.Kind.CONSTANT, "", "int", CompletionItem.LOC_LOCAL))
 	return items
+
+## Members of an inner-class string-enum ("Container.Inner") — its `const X: StringName` set.
+func _inner_strenum_members(qualified: String) -> Array[CompletionItem]:
+	var parts := qualified.split(".")
+	if parts.size() != 2:
+		return []
+	var path := _project_index.path_of(parts[0])
+	if path.is_empty():
+		return []
+	return DocumentScanner.inner_class_members(_source_text(path), parts[1])
 
 func _self_completions(text: String) -> Array[CompletionItem]:
 	var items := DocumentScanner.local_symbols(text)

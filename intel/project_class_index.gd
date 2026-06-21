@@ -7,12 +7,14 @@ var _path_by_name: Dictionary[String, String] = {}
 var _name_by_path: Dictionary[String, String] = {}  # reverse of _path_by_name (O(1) path → class_name)
 var _base_by_name: Dictionary[String, String] = {}
 var _strenum: Dictionary[String, bool] = {}     # class names that are string-enum holders
+var _inner_strenum: Dictionary[String, bool] = {}  # qualified "Container.Inner" string-enum holders
 
 func build(root_dir: String) -> void:
 	_path_by_name.clear()
 	_name_by_path.clear()
 	_base_by_name.clear()
 	_strenum.clear()
+	_inner_strenum.clear()
 	if not root_dir.is_empty() and DirAccess.dir_exists_absolute(root_dir):
 		_scan_dir(root_dir)
 
@@ -22,6 +24,17 @@ func strenum_names() -> PackedStringArray:
 	for name_str in _strenum:
 		result.append(name_str)
 	return result
+
+## Qualified inner-class string-enum holders ("Container.Inner", e.g. "Enums.Quality").
+func inner_strenum_names() -> PackedStringArray:
+	var result := PackedStringArray()
+	for name_str in _inner_strenum:
+		result.append(name_str)
+	return result
+
+## True when "Container.Inner" is an inner-class string-enum holder.
+func is_inner_strenum(qualified: String) -> bool:
+	return _inner_strenum.has(qualified)
 
 func class_names() -> PackedStringArray:
 	var result := PackedStringArray()
@@ -57,6 +70,7 @@ func update_file(path: String, text: String) -> void:
 		_path_by_name.erase(name_str)
 		_base_by_name.erase(name_str)
 		_strenum.erase(name_str)
+		_clear_inner_strenum(name_str)
 	_name_by_path.erase(path)
 	var declared := DocumentScanner.declared_class_name(text)
 	if not declared.is_empty():
@@ -65,6 +79,18 @@ func update_file(path: String, text: String) -> void:
 		_base_by_name[declared] = DocumentScanner.extends_base(text)
 		if DocumentScanner.is_string_enum_holder(text):
 			_strenum[declared] = true
+		for inner in DocumentScanner.inner_strenum_classes(text):
+			_inner_strenum[declared + "." + inner] = true
+
+## Drops every qualified inner-class strenum entry under container `container`.
+func _clear_inner_strenum(container: String) -> void:
+	var prefix := container + "."
+	var stale: Array[String] = []
+	for key in _inner_strenum:
+		if key.begins_with(prefix):
+			stale.append(key)
+	for key in stale:
+		_inner_strenum.erase(key)
 
 func _scan_dir(dir_path: String) -> void:
 	var dir := DirAccess.open(dir_path)
@@ -96,3 +122,5 @@ func _scan_file(path: String) -> void:
 	_base_by_name[declared] = DocumentScanner.extends_base(text)
 	if DocumentScanner.is_string_enum_holder(text):
 		_strenum[declared] = true
+	for inner in DocumentScanner.inner_strenum_classes(text):
+		_inner_strenum[declared + "." + inner] = true

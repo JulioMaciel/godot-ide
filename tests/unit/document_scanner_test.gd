@@ -41,3 +41,32 @@ func test_is_string_enum_holder() -> void:
 	var holder := "class_name Direction\nconst north: StringName = &\"direction_north\"\nconst all: Array[StringName] = [north]"
 	assert_true(DocumentScanner.is_string_enum_holder(holder))
 	assert_false(DocumentScanner.is_string_enum_holder("class_name Plain\nvar x := 1"))
+
+
+func test_inner_classes_and_strenum_detection() -> void:
+	var text := "class_name Enums\n\nclass Quality:\n\tconst Rare: StringName = &\"quality_rare\"\n\tconst Epic: StringName = &\"quality_epic\"\n\nclass Helper:\n\tvar x := 1"
+	assert_has_all(DocumentScanner.inner_classes(text), ["Quality", "Helper"])
+	assert_eq(DocumentScanner.inner_strenum_classes(text), ["Quality"])  # Helper has no StringName const
+
+
+func test_inner_class_members() -> void:
+	var text := "class_name Enums\n\nclass Quality:\n\tconst Rare: StringName = &\"quality_rare\"\n\tconst Epic: StringName = &\"quality_epic\""
+	var names := PackedStringArray()
+	for item in DocumentScanner.inner_class_members(text, "Quality"):
+		names.append(item.text)
+	assert_eq(names, ["Rare", "Epic"])
+
+
+func test_top_level_symbols_excludes_inner_members() -> void:
+	var text := "class_name Enums\n\nclass Quality:\n\tconst Rare: StringName = &\"quality_rare\"\nvar top_field := 1"
+	var names := PackedStringArray()
+	for item in DocumentScanner.top_level_symbols(text):
+		names.append(item.text)
+	assert_has_all(names, ["Quality", "top_field"])
+	assert_false("Rare" in names)  # inner member, reached via Enums.Quality.Rare — not a direct member
+
+
+func test_inner_const_all_not_top_level_holder() -> void:
+	# An indented inner-class `const all` must NOT mark the container as a top-level string-enum holder.
+	var text := "class_name Enums\n\nclass Quality:\n\tconst Rare: StringName = &\"quality_rare\"\n\tconst all: Array[StringName] = [Rare]"
+	assert_false(DocumentScanner.is_string_enum_holder(text))

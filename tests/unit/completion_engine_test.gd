@@ -63,3 +63,24 @@ func test_rewrite_untyped_declaration() -> void:
 	assert_eq(_engine.rewrite_untyped_declaration("", "var x := 5"), "var x: int = 5")
 	# Already-typed declarations are not rewritten.
 	assert_eq(_engine.rewrite_untyped_declaration("", "var x: int = 5"), "")
+
+
+func test_inner_strenum_chain_completion() -> void:
+	# `Enums.Quality.Rare` form: container class_name with inner `class Quality:` holding StringName consts.
+	var enums := "class_name Enums\n\nclass Quality:\n\tconst Rare: StringName = &\"quality_rare\"\n\tconst Epic: StringName = &\"quality_epic\""
+	_engine.refresh_file("res://enums.gd", enums)
+	_engine.set_text_provider(func(p: String) -> String: return enums if p == "res://enums.gd" else "")
+	# `Enums.` lists the inner enum class.
+	var top := "var q = Enums."
+	assert_has(_texts(_engine.complete(top, 0, top.length())), "Quality")
+	# `Enums.Quality.` lists its StringName members.
+	var deep := "var q = Enums.Quality."
+	assert_has_all(_texts(_engine.complete(deep, 0, deep.length())), ["Rare", "Epic"])
+
+
+func test_inner_strenum_member_type_is_stringname() -> void:
+	# Auto-type-by-value: `var q := Enums.Quality.Rare` infers StringName.
+	var enums := "class_name Enums\n\nclass Quality:\n\tconst Rare: StringName = &\"quality_rare\""
+	_engine.refresh_file("res://enums.gd", enums)
+	_engine.set_text_provider(func(p: String) -> String: return enums if p == "res://enums.gd" else "")
+	assert_eq(_engine.infer_type("", "Enums.Quality.Rare"), "StringName")

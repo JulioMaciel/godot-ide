@@ -49,3 +49,15 @@ func test_is_strenum_for_holder() -> void:
 	_index.update_file("res://p.gd", "class_name Player\nextends Node")
 	assert_true(_index.is_strenum("Direction"))
 	assert_false(_index.is_strenum("Player"))
+
+
+func test_inner_strenum_registered_and_cleared() -> void:
+	var enums := "class_name Enums\n\nclass Quality:\n\tconst Rare: StringName = &\"quality_rare\""
+	_index.update_file("res://enums.gd", enums)
+	assert_true(_index.is_inner_strenum("Enums.Quality"))
+	assert_has(_index.inner_strenum_names(), "Enums.Quality")
+	# The container itself is a plain namespace, not a string-enum.
+	assert_false(_index.is_strenum("Enums"))
+	# Re-editing the file (inner enum removed) clears the stale qualified entry.
+	_index.update_file("res://enums.gd", "class_name Enums\nvar x := 1")
+	assert_false(_index.is_inner_strenum("Enums.Quality"))
