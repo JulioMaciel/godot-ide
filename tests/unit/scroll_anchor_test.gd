@@ -62,6 +62,22 @@ func test_restore_nudges_to_keep_caret_visible_when_below() -> void:
 	assert_true(view.get_caret_line() <= view.get_last_full_visible_line() + 1, "caret below viewport bottom")
 
 
+# A whole-buffer replace (set_document_text — as the right-click return-type picker uses) resets
+# scroll and re-adjusts to the caret, dragging the edited line to the bottom. The anchor pins the top.
+func test_restore_holds_top_across_whole_buffer_replace() -> void:
+	var view := _make_view()
+	await _await_frames(3)
+	await _scroll_to(view, 50.0)
+	var top_before := view.get_first_visible_line()
+	var caret_line := top_before + 5  # stays inside the original window
+	var replaced := view.text + "\n# trailing change"  # genuinely different text
+	var anchor := ScrollAnchor.new(view)
+	view.set_document_text(replaced, caret_line, 0)
+	anchor.restore()
+	await _await_frames(2)
+	assert_eq(view.get_first_visible_line(), top_before)  # top held despite the full replace
+
+
 # --- Integration through the real sugar transforms ---
 
 func test_var_value_enter_keeps_first_visible_line() -> void:

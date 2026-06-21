@@ -45,6 +45,16 @@ Net: editing inside the viewport keeps the top exactly fixed (scroll unchanged);
 bottom edge nudges the minimum (sub-line) to keep the caret visible — exactly "first line fixed, last
 line moves on lines added".
 
+**Follow-up — the right-click return-type picker.** A second path also jumped: `_apply_return_type`
+(`main/editor_shell.gd`) applies the picked `-> Type` + seeded `return` via
+`view.set_document_text(...)`, which replaces the *whole buffer* — scroll resets to 0, then re-adjusts
+to the caret line, dragging the edited func to the viewport bottom. The four Enter transforms above
+don't cover it (it's not a localized insert). Wrapped that call in a `ScrollAnchor` too (captured
+before `set_document_text`, restored after). Covered by
+`test_restore_holds_top_across_whole_buffer_replace` (a genuine regression: without restore, the
+caret line lands at the bottom). NOTE: other `set_document_text` callers (find/replace, rename) are
+left as-is for now — only the picker was reported.
+
 **Tested** (`tests/unit/scroll_anchor_test.gd`, needs a real sized viewport — sets `tree.root.size`
 + the view's size and pumps frames): unit tests drive `ScrollAnchor` directly (scroll the view away,
 assert `restore()` re-pins / nudges), plus integration tests through the real var-value / return-type

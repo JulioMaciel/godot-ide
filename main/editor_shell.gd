@@ -951,7 +951,11 @@ func _apply_return_type(view: CodeEditorView, line: int, new_type: String, defau
 	var working := "\n".join(lines)
 	var seeded := ReturnInserter.with_return(working, line, default_value)
 	var final_text: String = seeded.text if not seeded.is_empty() else working
+	# set_document_text replaces the whole buffer (scroll resets, then re-adjusts to the caret line —
+	# dragging the edited func to the viewport bottom). Pin the first visible line across it.
+	var anchor := ScrollAnchor.new(view)
 	view.set_document_text(final_text, line, caret_col)
+	anchor.restore()
 
 ## On a var/const declaration line, offers the StringName⇄String escape hatch. The IDE makes every
 ## string literal a StringName by default, so "Convert to String" is the only way to get a plain
