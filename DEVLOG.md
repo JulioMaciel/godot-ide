@@ -17,6 +17,40 @@ when in doubt, `CLAUDE.md` reflects the current standing decision.
 
 ---
 
+## 2026-06-21 — vector-literal typing sugar (`v2,4 ` → `Vector2i(2,4)`)
+
+A new as-you-type sugar in the same family as `_expand_vector_abbrev` (`v2 `→`Vector2 `) and
+`_expand_zero_float`. While writing a declaration `var some_name = v`, typing the values plus a
+**trailing space** — `var some_name = v2,4 ` — rewrites the whole line to a fully-typed Vector
+construction: `var some_name: Vector2i = Vector2i(2,4)` (so the project's "every var has a concrete
+type" rule is satisfied automatically). The trailing space is the trigger.
+
+**Rules (user-chosen scope).** The comma count picks the dimension: 2 values → `Vector2`, 3 →
+`Vector3`, 4 → `Vector4`. A `.` in any value picks the float variant (else the `i` variant) — e.g.
+`v2.0,4 ` → `Vector2(2.0,4)`, `v1,2,3 ` → `Vector3i(1,2,3)`. **Declaration-only**: it fires solely on
+`var`/`const NAME = …` and inserts the `: TypeName` hint; it deliberately does *not* fire in arbitrary
+value positions (function args, re-assignments), to avoid false positives. An already-typed hint
+(`var p: Vector2 = v2,4 `) is kept, not duplicated.
+
+**Split (pure helper + thin view wiring), like `new_line_sugar`.**
+- `features/vector_literal_sugar.gd` (`VectorLiteralSugar.rewrite(line_text) -> {line, caret}` or `{}`):
+  matches the declaration with `_re_decl`
+  (`^(\s*)(var|const)\s+([A-Za-z_]\w*)\s*(:\s*[\w.\[\]]+)?\s*=\s*v(.+)\s$`), splits/strips/validates
+  each value via `_re_number` (`^-?(\d+\.?\d*|\.\d+)$`), requires 2–4 components, then composes the
+  typed line. Conservative: any non-declaration / bad value / wrong count returns `{}` so the user's
+  text is left untouched.
+- `CodeEditorView._expand_vector_literal()` in the `_apply_typing_fixes()` chain right after
+  `_expand_vector_abbrev` — they can't collide (abbrev = `v2`+space, no comma; this = a comma list).
+  Guards on a trailing space at EOL + not-in-string/comment, then does the standard
+  `_suppress_text_signal` whole-line `remove_text`/`insert_text_at_caret` swap, caret at line end.
+- Gated by `editor/vector_literal` (`SettingsKeys.VECTOR_LITERAL`, default ON) with a settings-panel
+  toggle next to the new-line sugar.
+
+**Tests.** `tests/unit/vector_literal_sugar_test.gd` (pure: 2/3/4-comp, float, const, indent,
+negatives, kept hint, normalised inner spaces, and the `{}` bail-outs for non-declaration / 1 or 5
+components / non-numeric / no-trailing-space). Plus two e2e cases in `code_editor_typing_test.gd`
+driving the real keystroke through the deferred `text_changed` path.
+
 ## 2026-06-21 — string-enums: inner-class grouping + parameter binding (autocomplete + validator)
 
 Extends string-enums on two axes the user asked for: (1) **organisation** — group related enums as

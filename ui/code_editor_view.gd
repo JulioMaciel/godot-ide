@@ -365,6 +365,8 @@ func _apply_typing_fixes() -> bool:
 		return true
 	if _expand_vector_abbrev():
 		return true
+	if _expand_vector_literal():
+		return true
 	if _dict_bracket_to_brace():
 		return true
 	if _quick_symbol():
@@ -528,6 +530,34 @@ func _try_vector_token(line: int, token_end: int, abbr: String, full: String, ke
 	set_caret_column(start)
 	insert_text_at_caret(full)
 	set_caret_column(start + full.length() + (1 if keep_trailing else 0))
+	_suppress_text_signal = false
+	return true
+
+## Typing a space after `var/const NAME = v2,4` rewrites the declaration to a fully-typed
+## Vector construction: `var NAME: Vector2i = Vector2i(2,4)`. The comma count picks the
+## dimension (2/3/4) and a `.` in any value picks the float variant. Declaration-only; the
+## pure VectorLiteralSugar bails on anything it doesn't recognise. Gated by `editor/vector_literal`.
+func _expand_vector_literal() -> bool:
+	if not Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.VECTOR_LITERAL, true):
+		return false
+	var line := get_caret_line()
+	var column := get_caret_column()
+	var line_text := get_line(line)
+	if column != line_text.length() or column < 1 or line_text.substr(column - 1, 1) != " ":
+		return false  # trigger is a trailing space at the end of the line
+	if _in_string_or_comment(line_text, column):
+		return false
+	var result := VectorLiteralSugar.rewrite(line_text)
+	if result.is_empty():
+		return false
+	var new_line: String = result.line
+	var caret: int = result.caret
+	_suppress_text_signal = true
+	remove_text(line, 0, line, line_text.length())
+	set_caret_line(line)
+	set_caret_column(0)
+	insert_text_at_caret(new_line)
+	set_caret_column(caret)
 	_suppress_text_signal = false
 	return true
 
