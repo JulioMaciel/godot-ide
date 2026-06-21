@@ -614,6 +614,8 @@ func _create_view(doc: EditorDocument, group: EditorGroup) -> CodeEditorView:
 	view.set_trait_provider(_trait.trait_names)
 	view.set_hover_provider(_hover_card_bbcode.bind(view))
 	view.set_type_hint_provider(_engine.inferred_decl_type)
+	view.set_link_provider(_link_target_at.bind(view))
+	view.go_to_definition_requested.connect(_go_to_definition_at.bind(view))
 	return view
 
 ## Hover provider: the BBCode card for the symbol under (line, column) in `view` — an engine
@@ -1613,18 +1615,33 @@ func _open_settings() -> void:
 ## symbol has no project source (an engine class/member) it opens that class's documentation tab,
 ## mirroring the stock Godot editor's "go to" on a native type.
 func _go_to_definition() -> void:
-	if _active_group.active_view == null or _active_group.active_view.document == null:
-		return
 	var view := _active_group.active_view
-	var loc := _engine.locate_definition(view.text, view.document.path, view.get_caret_line(), view.get_caret_column())
+	if view != null and view.document != null:
+		_go_to_definition_at(view.get_caret_line(), view.get_caret_column(), view)
+
+## Jumps to the definition of the symbol at (line, column) in `view` — project source first, else the
+## engine doc tab. Shared by F12 (caret position) and Ctrl-click (mouse position).
+func _go_to_definition_at(line: int, column: int, view: CodeEditorView) -> void:
+	if view.document == null:
+		return
+	var loc := _engine.locate_definition(view.text, view.document.path, line, column)
 	if not loc.is_empty():
 		_focus_location(loc.path, loc.line)
 		return
-	var native := _engine.native_symbol_at(view.text, view.document.path, view.get_caret_line(), view.get_caret_column())
+	var native := _engine.native_symbol_at(view.text, view.document.path, line, column)
 	if not native.is_empty():
 		_open_doc_tab(native.cls, native.member)
 	else:
 		DebugLog.line("[go-to] no definition under caret")
+
+## Ctrl-hover linkability: true when the symbol at (line, column) resolves to a project definition or an
+## engine doc target — the view underlines it and a Ctrl-click then routes to `_go_to_definition_at`.
+func _link_target_at(line: int, column: int, view: CodeEditorView) -> bool:
+	if view.document == null:
+		return false
+	if not _engine.locate_definition(view.text, view.document.path, line, column).is_empty():
+		return true
+	return not _engine.native_symbol_at(view.text, view.document.path, line, column).is_empty()
 
 ## Opens (or focuses) the read-only documentation tab for `cls` (engine class, builtin type, or a
 ## @global doc). Rendered as rich text from the bundled Godot doc XML (full prose).

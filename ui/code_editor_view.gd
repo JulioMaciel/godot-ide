@@ -11,6 +11,8 @@ signal trait_import_requested(view: CodeEditorView)
 signal trait_expand_requested(view: CodeEditorView, trait_name: String)
 signal context_menu_requested(line: int, column: int, screen_pos: Vector2)
 signal drop_received(global_pos: Vector2, path: String)
+# Ctrl-click on a linkable identifier: jump to its definition (the shell resolves the target).
+signal go_to_definition_requested(line: int, column: int)
 
 var document: EditorDocument
 
@@ -34,6 +36,13 @@ var _comment_gutter: LineCommentGutter
 var _doc_renderer: DocCommentRenderer
 # Overlay that paints a faint `: Type` after each visible inferred `var x :=` declaration.
 var _inlay_renderer: InlayHintRenderer
+# Ctrl-hover navigation: underline overlay, linkability provider, and the last-queried word span
+# (line, start, end) so a moving mouse re-queries the engine only when it crosses to a new identifier.
+var _link_overlay: CtrlLinkOverlay
+var _link_provider := Callable()
+var _link_query := Vector3i(-1, -1, -1)
+var _link_active := false
+var _default_cursor := Control.CURSOR_ARROW
 
 const _DIAG_GUTTER := 0
 
@@ -76,6 +85,9 @@ func _ready() -> void:
 	_doc_renderer.attach(self)
 	_inlay_renderer = InlayHintRenderer.new()
 	_inlay_renderer.attach(self)
+	_link_overlay = CtrlLinkOverlay.new()
+	_link_overlay.attach(self)
+	_default_cursor = mouse_default_cursor_shape
 
 ## Attaches a document and configures appearance/behaviour. Setting the initial
 ## text must not be reported as a user edit, so the change signal is suppressed.
@@ -102,6 +114,11 @@ func set_hover_provider(provider: Callable) -> void:
 func set_type_hint_provider(provider: Callable) -> void:
 	if _inlay_renderer != null:
 		_inlay_renderer.set_provider(provider)
+
+## Supplies the Ctrl-hover linkability provider: `cb(line, column) -> bool` (true when the symbol there
+## has a definition/doc target). Decoupled like the hover provider — the view holds no engine reference.
+func set_link_provider(provider: Callable) -> void:
+	_link_provider = provider
 
 func _configure(highlighter: CodeHighlighter, tab_size: int) -> void:
 	syntax_highlighter = highlighter
@@ -158,16 +175,30 @@ func _drop_data(at_position: Vector2, data: Variant) -> void:
 	drop_received.emit(get_global_transform() * at_position, data[TabStrip.DRAG_TAB_KEY])
 
 func _gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseMotion:
+		var mm := event as InputEventMouseMotion
+		_update_ctrl_link(mm.position, mm.ctrl_pressed)
+		return
 	if event is InputEventMouseButton:
 		var mb := event as InputEventMouseButton
 		if mb.pressed and mb.button_index == MOUSE_BUTTON_RIGHT:
 			var at := get_line_column_at_pos(mb.position)
 			context_menu_requested.emit(at.y, at.x, get_global_transform() * mb.position)
 			accept_event()
+			return
+		if mb.pressed and mb.button_index == MOUSE_BUTTON_LEFT and mb.ctrl_pressed and _link_active:
+			# Ctrl-click on the underlined identifier → jump to its definition (shell resolves it).
+			var pos := get_line_column_at_pos(mb.position)
+			go_to_definition_requested.emit(pos.y, pos.x)
+			_clear_ctrl_link()
+			accept_event()
 		return
 	if not (event is InputEventKey):
 		return
 	var key := event as InputEventKey
+	# Ctrl released → drop any active Ctrl-hover link affordance.
+	if key.keycode == KEY_CTRL and not key.pressed:
+		_clear_ctrl_link()
 	if not key.pressed:
 		return
 	# Read-only: swallow edits aimed inside a synced trait mirror (edit the source instead).
@@ -820,7 +851,61 @@ func _maybe_autocomplete() -> void:
 		request_code_completion(true)
 
 func _is_word_char(ch: String) -> bool:
+	return _is_ident(ch)
+
+static func _is_ident(ch: String) -> bool:
 	return ch == "_" or (ch >= "a" and ch <= "z") or (ch >= "A" and ch <= "Z") or (ch >= "0" and ch <= "9")
+
+## The [start, end) column span of the identifier covering `column` in `line_text`, or Vector2i(-1, -1)
+## when the column isn't on (or just past) a word. Static so it's unit-testable without a live view.
+static func word_span(line_text: String, column: int) -> Vector2i:
+	if column < 0 or column > line_text.length():
+		return Vector2i(-1, -1)
+	# The char under the caret, or the one just before it (so the right edge of a word still counts).
+	var at := column
+	if at >= line_text.length() or not _is_ident(line_text[at]):
+		at = column - 1
+	if at < 0 or at >= line_text.length() or not _is_ident(line_text[at]):
+		return Vector2i(-1, -1)
+	var start := at
+	while start > 0 and _is_ident(line_text[start - 1]):
+		start -= 1
+	var end := at + 1
+	while end < line_text.length() and _is_ident(line_text[end]):
+		end += 1
+	return Vector2i(start, end)
+
+## Updates the Ctrl-hover affordance for the mouse at `pos`: underlines the identifier there + shows a
+## pointing-hand cursor when it resolves to a definition target, else clears. Re-queries the engine only
+## when the mouse crosses to a different identifier (the span cache), so a held Ctrl-drag stays cheap.
+func _update_ctrl_link(pos: Vector2, ctrl_held: bool) -> void:
+	if not ctrl_held or not _link_provider.is_valid():
+		_clear_ctrl_link()
+		return
+	var at := get_line_column_at_pos(pos)
+	var line_text := get_line(at.y) if at.y >= 0 and at.y < get_line_count() else ""
+	var span := word_span(line_text, at.x)
+	if span.x < 0:
+		_clear_ctrl_link()
+		return
+	if at.y == _link_query.x and span.x == _link_query.y and span.y == _link_query.z:
+		return  # same identifier already evaluated this gesture
+	_link_query = Vector3i(at.y, span.x, span.y)
+	if bool(_link_provider.call(at.y, at.x)):
+		_link_active = true
+		_link_overlay.set_link(at.y, span.x, span.y)
+		mouse_default_cursor_shape = Control.CURSOR_POINTING_HAND
+	else:
+		_link_active = false
+		_link_overlay.clear()
+		mouse_default_cursor_shape = _default_cursor
+
+func _clear_ctrl_link() -> void:
+	_link_query = Vector3i(-1, -1, -1)
+	if _link_active:
+		_link_active = false
+		_link_overlay.clear()
+		mouse_default_cursor_shape = _default_cursor
 
 func _on_caret_changed() -> void:
 	if document == null:
@@ -837,6 +922,7 @@ func _on_focus_exited() -> void:
 	# The current-line highlight is drawn from caret position alone, regardless of focus —
 	# without this it stays visible on a CodeEdit that is no longer the focused panel.
 	highlight_current_line = false
+	_clear_ctrl_link()  # don't leave a dangling underline/hand cursor when focus moves away
 
 func _on_focus_entered() -> void:
 	_apply_current_line_highlight()

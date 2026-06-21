@@ -93,3 +93,21 @@ func test_make_custom_tooltip_returns_panel_when_text_is_present() -> void:
 	assert_not_null(tooltip)
 	assert_true(tooltip is PanelContainer)
 	(tooltip as Node).free()
+
+
+# Ctrl-hover navigation: word_span finds the identifier span under the mouse column.
+func test_word_span_covers_identifier_under_column() -> void:
+	assert_eq(CodeEditorView.word_span("var count := 1", 6), Vector2i(4, 9))   # inside "count"
+	assert_eq(CodeEditorView.word_span("var count := 1", 4), Vector2i(4, 9))   # at the start
+	assert_eq(CodeEditorView.word_span("var count := 1", 9), Vector2i(4, 9))   # just past the end
+
+
+func test_word_span_empty_off_a_word() -> void:
+	assert_eq(CodeEditorView.word_span("a + b", 2), Vector2i(-1, -1))   # on the "+"
+	assert_eq(CodeEditorView.word_span("a + b", 3), Vector2i(-1, -1))   # the space before "b"
+	assert_eq(CodeEditorView.word_span("", 0), Vector2i(-1, -1))         # empty line
+
+
+# The right edge of a word still resolves it (Ctrl-clicking just past a token navigates it).
+func test_word_span_right_edge_resolves_preceding_word() -> void:
+	assert_eq(CodeEditorView.word_span("a + b", 1), Vector2i(0, 1))     # the space after "a" -> "a"
