@@ -125,10 +125,10 @@ func _recolor_children(parent: TreeItem, depth: int) -> void:
 	var child := parent.get_first_child()
 	while child != null:
 		var path := _path_of(child)
-		if path.is_empty():  # folder row — keep its depth colour, recurse into it
+		if path.is_empty():  # folder row — keep its depth colour (or override), recurse into it
 			var dir_path := _dir_path_of(child)
 			var is_hidden := hidden_paths.has(dir_path)
-			child.set_custom_color(0, Color(color.r, color.g, color.b, 0.4) if is_hidden else color)
+			child.set_custom_color(0, _dir_color(dir_path, color, is_hidden))
 			_recolor_children(child, depth + 1)
 		else:  # file leaf — re-resolve its class colour
 			child.set_custom_color(0, _leaf_color(path, color, hidden_paths.has(path)))
@@ -214,12 +214,11 @@ func _populate(parent: TreeItem, dir_path: String, depth: int) -> void:
 			var full := dir_path.path_join(entry)
 			var is_hidden := hidden_paths.has(full)
 			if not is_hidden or _show_hidden:
-				var row_color := Color(color.r, color.g, color.b, 0.4) if is_hidden else color
 				if dir.current_is_dir():
 					var branch := create_item(parent)
 					branch.set_text(0, entry)
 					branch.set_selectable(0, false)
-					branch.set_custom_color(0, row_color)
+					branch.set_custom_color(0, _dir_color(full, color, is_hidden))
 					_populate(branch, full, depth + 1)
 				elif entry.get_extension() == SCRIPT_EXT:
 					var leaf := create_item(parent)
@@ -237,6 +236,12 @@ func _leaf_color(path: String, depth_color: Color, is_hidden: bool) -> Color:
 		var class_color: Color = _class_color_resolver.call(path)
 		if class_color.a > 0.0:
 			base = class_color
+	return Color(base.r, base.g, base.b, 0.4) if is_hidden else base
+
+## A folder row's colour: the user override when one is set for `dir_path`, else the depth "rainbow"
+## colour. Dimmed (alpha 0.4) when the path is user-hidden, matching the file rows.
+func _dir_color(dir_path: String, depth_color: Color, is_hidden: bool) -> Color:
+	var base := FolderColorStore.color_of(dir_path) if FolderColorStore.has_color(dir_path) else depth_color
 	return Color(base.r, base.g, base.b, 0.4) if is_hidden else base
 
 func _on_item_activated() -> void:  # double-click / Enter -> permanent tab

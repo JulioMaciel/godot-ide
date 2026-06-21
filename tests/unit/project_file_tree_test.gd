@@ -12,12 +12,14 @@ func before_test() -> void:
 	DirAccess.make_dir_recursive_absolute(ROOT)
 	_write(ROOT + "/creature.gd", "class_name Creature\nextends Node")
 	_write(ROOT + "/plain.gd", "extends Node")
+	DirAccess.make_dir_recursive_absolute(ROOT + "/sub")
 	_tree = ProjectFileTree.new()
 	_mount(_tree)
 
 
 func after_test() -> void:
 	_rmtree(ROOT)
+	FolderColorStore.clear_preview()  # static state must not leak between tests
 	super.after_test()
 
 
@@ -46,6 +48,25 @@ func test_recolor_reapplies_without_rebuild() -> void:
 		return second if path.get_file() == "creature.gd" else Color(0, 0, 0, 0))
 	_tree.recolor()
 	assert_eq(_find_leaf("creature").get_custom_color(0), second)
+
+
+func test_folder_with_color_override_uses_it() -> void:
+	var folder_colour := Color(0.2, 0.6, 1.0)  # round-trips exactly through the hex-string store
+	FolderColorStore.set_color(ROOT + "/sub", folder_colour)
+	_tree.set_root(ROOT)
+	var sub := _find_leaf("sub")
+	assert_not_null(sub)
+	assert_eq(sub.get_custom_color(0), folder_colour)
+
+
+func test_recolor_reflects_new_folder_color() -> void:
+	_tree.set_root(ROOT)
+	var default_colour := _find_leaf("sub").get_custom_color(0)
+	var folder_colour := Color(0.2, 0.6, 1.0)  # round-trips exactly through the hex-string store
+	FolderColorStore.set_color(ROOT + "/sub", folder_colour)
+	_tree.recolor()
+	assert_eq(_find_leaf("sub").get_custom_color(0), folder_colour)
+	assert_ne(_find_leaf("sub").get_custom_color(0), default_colour)
 
 
 func _find_leaf(basename: String) -> TreeItem:

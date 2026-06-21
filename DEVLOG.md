@@ -17,6 +17,36 @@ when in doubt, `CLAUDE.md` reflects the current standing decision.
 
 ---
 
+## 2026-06-21 — customizable folder colour on the project file tree (right-click)
+
+User request: right-click a folder row in the left FileSystem panel and change its font colour.
+
+- **`core/folder_color_store.gd` (new, `FolderColorStore`).** Mirrors `SyntaxColorStore`'s shape:
+  persists an absolute-path -> hex-colour `Dictionary[String, String]` as one JSON string in
+  Settings (`SECTION_FILE_TREE` / new `FOLDER_COLORS` key — unlike `HiddenPathsStore`'s
+  `PackedStringArray`, a folder colour needs a value per path, not just membership), plus the same
+  transient (non-persisted) `set_preview`/`clear_preview` layer so a colour-picker drag can show live
+  without committing to disk. `has_color`/`color_of`/`set_color`/`clear` round out the API.
+- **`ui/project_file_tree.gd`.** New `_dir_color(dir_path, depth_color, is_hidden)` (parallel to the
+  existing `_leaf_color`): returns the stored override when `FolderColorStore.has_color(dir_path)`,
+  else the depth "rainbow" colour; dims to alpha 0.4 when hidden, same as files. Wired into both
+  `_populate` (disk rebuild) and `_recolor_children` (in-place repaint via `recolor()`).
+- **`ui/file_context_menu.gd`.** `show_for` gained a `has_color` param; a folder row's menu now also
+  shows "Set Folder Colour…" (always) and "Reset Folder Colour" (only when an override exists). New
+  `Action.SET_FOLDER_COLOR` / `Action.RESET_FOLDER_COLOR`.
+- **`main/editor_shell.gd`.** A second `ColorPickerDialog` instance (`_folder_color_dialog`) — kept
+  separate from the existing syntax-colour `_color_dialog` rather than overloading its
+  `_pending_color_id` (a `SyntaxColorStore`-specific `StringName` target id) with a path-keyed
+  concern; SRP per `CLAUDE.md`. `_open_folder_color_dialog(path)` / `_on_folder_color_preview`/
+  `_picked`/`_cancelled` parallel the syntax-colour handlers 1:1 (preview stages into the store's
+  transient layer + `_file_tree.recolor()`; Apply persists; Cancel rolls back).
+- Tests: `tests/unit/folder_color_store_test.gd` (persisted + preview-layer behaviour, isolated
+  Settings config) and two new cases in `project_file_tree_test.gd`
+  (`test_folder_with_color_override_uses_it`, `test_recolor_reflects_new_folder_color` — both use
+  `Color(0.2, 0.6, 1.0)`, which round-trips exactly through the hex-string store; half-integer-at-255
+  values like `0.9`/`0.5` don't and produced a flaky-looking off-by-a-rounding-step failure during
+  development). Full suite (502 cases) green; parse clean; EXE rebuilt.
+
 ## 2026-06-21 — drag-and-drop reorder/grouping for the return-type list editor
 
 Follow-up to the customizable return-type picker (below): "refine the UI, enable drag and drop to

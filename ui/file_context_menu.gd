@@ -4,7 +4,7 @@ extends PopupMenu
 ## hide. Presentation only — the shell supplies the clicked path + its kind/hidden state and
 ## performs the chosen action.
 
-enum Action { OPEN, RENAME, DELETE, NEW_FILE, TOGGLE_HIDE }
+enum Action { OPEN, RENAME, DELETE, NEW_FILE, TOGGLE_HIDE, SET_FOLDER_COLOR, RESET_FOLDER_COLOR }
 
 signal action_chosen(action: Action, path: String)
 
@@ -13,13 +13,18 @@ var _path: String = ""
 func _ready() -> void:
 	id_pressed.connect(_on_id_pressed)
 
-## `is_dir` trims the menu to what makes sense for a folder (no Open/Rename/Delete yet); `is_hidden`
-## swaps the Hide entry for "Show in Tree" (mirrors TabContextMenu's Pin/Unpin toggle pattern).
-func show_for(path: String, screen_pos: Vector2i, is_dir: bool, is_hidden: bool) -> void:
+## `is_dir` trims the menu to what makes sense for a folder (no Open/Rename/Delete yet) and adds the
+## folder-colour entries; `is_hidden` swaps the Hide entry for "Show in Tree" (mirrors TabContextMenu's
+## Pin/Unpin toggle pattern); `has_color` only applies to a folder and adds a "Reset" entry.
+func show_for(path: String, screen_pos: Vector2i, is_dir: bool, is_hidden: bool, has_color: bool = false) -> void:
 	_path = path
 	clear()
 	if is_dir:
 		add_item("New File…", Action.NEW_FILE)
+		add_separator()
+		add_item("Set Folder Colour…", Action.SET_FOLDER_COLOR)
+		if has_color:
+			add_item("Reset Folder Colour", Action.RESET_FOLDER_COLOR)
 	else:
 		add_item("Open", Action.OPEN)
 		add_separator()

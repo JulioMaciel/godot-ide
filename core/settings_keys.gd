@@ -47,3 +47,4 @@ const LSP_AUTOLAUNCH := &"autolaunch"
 # File-tree keys
 const HIDDEN_PATHS := &"hidden_paths"      # PackedStringArray of user-hidden absolute paths
 const SHOW_HIDDEN_FILES := &"show_hidden_files"  # toggle: ignore the hidden-paths filter
+const FOLDER_COLORS := &"folder_colors"    # JSON dict: absolute folder path -> hex colour override

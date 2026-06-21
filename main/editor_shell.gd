@@ -48,6 +48,8 @@ var _return_type_menu: ReturnTypeMenu
 var _return_type_list_dialog: ReturnTypeListDialog
 var _color_dialog: ColorPickerDialog
 var _pending_color_id: StringName = &""
+var _folder_color_dialog: ColorPickerDialog
+var _pending_folder_color_path: String = ""
 
 var _shortcuts: ShortcutRegistry
 var _settings_panel: SettingsPanel
@@ -364,6 +366,11 @@ func _wire() -> void:
 	_color_dialog.picked.connect(_on_color_picked)
 	_color_dialog.preview.connect(_on_color_preview)
 	_color_dialog.cancelled.connect(_on_color_cancelled)
+	_folder_color_dialog = ColorPickerDialog.new()
+	add_child(_folder_color_dialog)
+	_folder_color_dialog.picked.connect(_on_folder_color_picked)
+	_folder_color_dialog.preview.connect(_on_folder_color_preview)
+	_folder_color_dialog.cancelled.connect(_on_folder_color_cancelled)
 
 	_file_tree.file_requested.connect(_on_file_requested)
 	_file_tree.file_context_requested.connect(_on_file_context)
@@ -747,7 +754,7 @@ func _on_tree_autosize(width: float) -> void:
 
 func _on_file_context(path: String, screen_pos: Vector2) -> void:
 	var is_dir := DirAccess.dir_exists_absolute(path)
-	_file_menu.show_for(path, Vector2i(screen_pos), is_dir, HiddenPathsStore.is_hidden(path))
+	_file_menu.show_for(path, Vector2i(screen_pos), is_dir, HiddenPathsStore.is_hidden(path), is_dir and FolderColorStore.has_color(path))
 
 func _on_file_action(action: FileContextMenu.Action, path: String) -> void:
 	_pending_file_path = path
@@ -764,6 +771,11 @@ func _on_file_action(action: FileContextMenu.Action, path: String) -> void:
 			_file_name_dialog.open("New File", "New script name in '%s':" % _new_file_dir(path).get_file(), "new_script")
 		FileContextMenu.Action.TOGGLE_HIDE:
 			_toggle_hidden(path)
+		FileContextMenu.Action.SET_FOLDER_COLOR:
+			_open_folder_color_dialog(path)
+		FileContextMenu.Action.RESET_FOLDER_COLOR:
+			FolderColorStore.clear(path)
+			_file_tree.recolor()
 
 func _on_file_name_submitted(new_name: String) -> void:
 	match _pending_file_action:
@@ -786,6 +798,33 @@ func _toggle_hidden(path: String) -> void:
 	else:
 		HiddenPathsStore.hide(path)
 	_file_tree.refresh()
+
+func _open_folder_color_dialog(path: String) -> void:
+	_pending_folder_color_path = path
+	var initial := FolderColorStore.color_of(path) if FolderColorStore.has_color(path) else ThemeProvider.TYPE
+	_folder_color_dialog.open("Folder Colour", "Colour for folder '%s':" % path.get_file(), initial)
+
+## Live preview as the user drags the picker: stage the colour in the store's transient (non-persisted)
+## layer and repaint the tree, so it shows the change without committing it to disk.
+func _on_folder_color_preview(color: Color) -> void:
+	if _pending_folder_color_path.is_empty():
+		return
+	FolderColorStore.set_preview(_pending_folder_color_path, color)
+	_file_tree.recolor()
+
+func _on_folder_color_picked(color: Color) -> void:
+	FolderColorStore.clear_preview()
+	if _pending_folder_color_path.is_empty():
+		return
+	FolderColorStore.set_color(_pending_folder_color_path, color)
+	_file_tree.recolor()
+	_pending_folder_color_path = ""
+
+## Cancel/close: drop the transient preview and repaint back to the persisted colour (rollback).
+func _on_folder_color_cancelled() -> void:
+	FolderColorStore.clear_preview()
+	_file_tree.recolor()
+	_pending_folder_color_path = ""
 
 ## Moves/renames a file on disk and keeps an open tab in sync (persist if dirty, close, then reopen
 ## at the new path). Refreshes the project indexes + tree so class/trait lookups stay correct.
