@@ -30,6 +30,8 @@ static var _re_ctor := RegEx.create_from_string("^([A-Za-z_]\\w*)\\s*\\(")
 static var _re_new := RegEx.create_from_string("^([A-Za-z_][\\w.]*)\\.new\\s*\\(")
 # A `match <subject>:` header line; group 1 is the subject expression.
 static var _re_match_header := RegEx.create_from_string("^\\s*match\\s+(.+):\\s*$")
+# A `func name(` declaration line; group 1 is the function name (for the enclosing-func lookup).
+static var _re_func_decl := RegEx.create_from_string("^\\s*(?:static\\s+)?func\\s+([A-Za-z_]\\w*)\\s*\\(")
 
 var _project_index := ProjectClassIndex.new()
 var _static_pool: Array[CompletionItem] = []
@@ -246,6 +248,76 @@ func native_symbol_at(text: String, _current_path: String, line: int, column: in
 		if not declarer.is_empty():
 			return {cls = declarer, member = word}
 	return {}
+
+## Resolves the bare identifier under (line, column) to a project value-symbol descriptor for the hover
+## card: {name, kind, type, value}. `kind` ∈ "variable"/"constant"/"parameter"; `type` is the resolved
+## type ("" when undeclared/uninferrable); `value` is a constant's initializer ("" otherwise). Returns
+## {} when there's no identifier, it's part of a member chain (native_symbol_at owns those), or it isn't
+## a known local var/const/param. Complements native_symbol_at — the shell falls back here for the
+## locals the engine docs don't cover.
+func local_symbol_at(text: String, line: int, column: int) -> Dictionary:
+	var lines := text.split("\n")
+	if line < 0 or line >= lines.size():
+		return {}
+	var line_text: String = lines[line]
+	var caret := mini(column, line_text.length())
+	var word := _identifier_at(line_text, caret)
+	if word.is_empty():
+		return {}
+	var start := caret - _ident_start_offset(line_text, caret)
+	var before := line_text.substr(0, start).rstrip(" \t")
+	if before.ends_with("."):
+		return {}  # member access — native_symbol_at / chain resolution owns it
+	var param := _param_symbol(text, line, word)
+	if not param.is_empty():
+		return param
+	return _decl_symbol(text, word)
+
+## {name, kind:"parameter", type, value:""} when `name` is a typed parameter of the function enclosing
+## `line`, else {}. Untyped params yield {} (there's no type to show).
+func _param_symbol(text: String, line: int, name: String) -> Dictionary:
+	var func_name := _enclosing_func_name(text, line)
+	if func_name.is_empty():
+		return {}
+	for param in DocumentScanner.func_params(text, func_name):
+		if param.name == name and not String(param.type).is_empty():
+			return {name = name, kind = "parameter", type = param.type, value = ""}
+	return {}
+
+## The name of the nearest `func` at or above `line` (the function whose body contains the hover), or "".
+func _enclosing_func_name(text: String, line: int) -> String:
+	var lines := text.split("\n")
+	var i := mini(line, lines.size() - 1)
+	while i >= 0:
+		var m := _re_func_decl.search(lines[i])
+		if m != null:
+			return m.get_string(1)
+		i -= 1
+	return ""
+
+## {name, kind, type, value} for a `var`/`const` declaration of `name`, or {}. `type` is the explicit
+## hint or the inferred initializer type ("" if neither resolves); `value` is a constant's initializer.
+func _decl_symbol(text: String, name: String) -> Dictionary:
+	var head := "^\\s*(?:@\\w+(?:\\([^)]*\\))?\\s+)*(?:static\\s+)?(var|const)\\s+" + name
+	var re_typed := RegEx.create_from_string(head + "\\s*:\\s*([A-Za-z_][\\w.]*)")
+	var re_assign := RegEx.create_from_string(head + "\\s*(?::=|=)\\s*(.+)$")
+	var re_bare := RegEx.create_from_string(head + "\\b")
+	for raw in text.split("\n"):
+		var mt := re_typed.search(raw)
+		if mt != null:
+			return {name = name, kind = _value_kind(mt.get_string(1)), type = mt.get_string(2), value = ""}
+		var ma := re_assign.search(raw)
+		if ma != null:
+			var rhs := ma.get_string(2).strip_edges()
+			var value := rhs if ma.get_string(1) == "const" else ""
+			return {name = name, kind = _value_kind(ma.get_string(1)), type = infer_type(text, rhs), value = value}
+		var mb := re_bare.search(raw)
+		if mb != null:
+			return {name = name, kind = _value_kind(mb.get_string(1)), type = "", value = ""}
+	return {}
+
+func _value_kind(keyword: String) -> String:
+	return "constant" if keyword == "const" else "variable"
 
 ## True when `name` is an engine class (ClassDB) that isn't shadowed by a project `class_name`.
 func _is_native_class(name: String) -> bool:

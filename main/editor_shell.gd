@@ -615,20 +615,22 @@ func _create_view(doc: EditorDocument, group: EditorGroup) -> CodeEditorView:
 	view.set_hover_provider(_hover_card_bbcode.bind(view))
 	return view
 
-## Hover provider: the BBCode signature card for the engine symbol under (line, column) in `view`,
-## or "" when the symbol isn't a resolvable native type/member. Decoupled from the view (see
-## CodeEditorView.set_hover_provider).
+## Hover provider: the BBCode card for the symbol under (line, column) in `view` — an engine
+## type/member signature (SymbolCard), or, for a local var/const/parameter, its resolved type
+## (LocalSymbolCard). "" when nothing resolves. Decoupled from the view (see set_hover_provider).
 func _hover_card_bbcode(line: int, column: int, view: CodeEditorView) -> String:
 	if view.document == null:
 		return ""
 	var native := _engine.native_symbol_at(view.text, view.document.path, line, column)
-	if native.is_empty():
-		return ""
-	if String(native.member).is_empty():
-		var page := DocXmlSource.page(native.cls)
-		return SymbolCard.cls(native.cls, page.chain, page.brief)
-	var doc := DocXmlSource.member(native.cls, native.member)
-	return SymbolCard.member(doc) if doc != null else ""
+	if not native.is_empty():
+		if String(native.member).is_empty():
+			var page := DocXmlSource.page(native.cls)
+			return SymbolCard.cls(native.cls, page.chain, page.brief)
+		var doc := DocXmlSource.member(native.cls, native.member)
+		return SymbolCard.member(doc) if doc != null else ""
+	# Not an engine symbol: fall back to a local var/const/parameter type card.
+	var local := _engine.local_symbol_at(view.text, line, column)
+	return LocalSymbolCard.render(local) if not local.is_empty() else ""
 
 ## Builds the read-only documentation page for a `godot-doc://` tab (its EditorDocument's text is the
 ## rendered BBCode). Focusing the page activates its group, like a code view.

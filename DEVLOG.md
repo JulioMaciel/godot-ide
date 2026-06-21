@@ -17,6 +17,43 @@ when in doubt, `CLAUDE.md` reflects the current standing decision.
 
 ---
 
+## 2026-06-21 — hover a local var/const/parameter → type card
+
+User request: hovering a variable or constant should show its type, like Rider/VSCode. The hover
+panel already existed (`CodeEditorView._get_tooltip` → `_hover_provider` → `EditorShell._hover_card_bbcode`)
+but only resolved **engine** symbols (`CompletionEngine.native_symbol_at` + `SymbolCard`); a local
+declaration showed nothing. Added the local-symbol fallback, reusing the engine's existing type
+resolution.
+
+- **`CompletionEngine.local_symbol_at(text, line, column)` (new).** Returns a value-symbol descriptor
+  `{name, kind, type, value}` (`kind` ∈ `variable`/`constant`/`parameter`) for the **bare** identifier
+  under the mouse, or `{}` for none / a member chain (`before.ends_with(".")` → native owns it) / a
+  non-value symbol. Helpers: `_param_symbol` (finds the enclosing func via `_re_func_decl` scanning
+  upward + `_enclosing_func_name`, then `DocumentScanner.func_params`; **typed params only** — an
+  untyped param has no type to show), and `_decl_symbol` (per-name `var|const` regexes built inline
+  like `DocumentScanner.var_type`: explicit `: Type` → that; else infer the `=`/`:=` RHS via the
+  existing `infer_type`; const carries its RHS as `value`). Param is checked first (most-local binding).
+- **`features/local_symbol_card.gd` (new, `LocalSymbolCard`).** Pure/static BBCode formatter — sibling
+  to `SymbolCard` (engine docs) per the SRP rule, not a method bolted onto it. Renders
+  `name : Type = value` + a dim kind label, palette via `ThemeProvider` (const name → `CONSTANT`, else
+  `MEMBER`; type → `TYPE`). Omits the `: Type` when type is "" (untyped/uninferrable); inlines a
+  const's value (trimmed to 80 chars).
+- **`EditorShell._hover_card_bbcode`.** Restructured: try `native_symbol_at` first (unchanged engine
+  card path), and on `{}` fall back to `local_symbol_at` → `LocalSymbolCard.render`. Ordering matters —
+  for a local, `native_symbol_at` already returns `{}` (its `_decl_line` finds the `var`/`const` and
+  skips the inherited-member branch), so the fallback fires cleanly. (Known overlap: a param/var that
+  shadows a native member name like `name` still shows the engine card — `native_symbol_at` is
+  scope-unaware and wins; rare, left as-is.)
+- **Tests:** `tests/unit/local_symbol_resolve_test.gd` (11: typed/inferred/const-value/param/untyped/
+  member-access-deferred/bare-type/unknown/no-ident) + `tests/unit/local_symbol_card_test.gd` (4:
+  name+type+kind, const value inline, untyped omits `:`, empty name → ""). Full suite 520 green; EXE rebuilt.
+
+Follow-up candidates (suggested to the user, not built): member-access type hover for *project* types
+(currently `native_symbol_at` claims those and points at the native base), inlay/end-of-line type hints
+for inferred `:=` decls, Ctrl-hover go-to-definition underline, and parameter/signature help in calls.
+
+---
+
 ## 2026-06-21 — customizable folder colour on the project file tree (right-click)
 
 User request: right-click a folder row in the left FileSystem panel and change its font colour.
