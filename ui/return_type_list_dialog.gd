@@ -20,7 +20,10 @@ var _group_indices: PackedInt32Array = PackedInt32Array()
 func _ready() -> void:
 	title = "Customize return-type list"
 	min_size = Vector2i(420, 460)
-	wrap_controls = true
+	# NOT wrap_controls: a Window wraps to its content's *minimum* size, and the Tree + flow toolbar
+	# stretch that past the screen, pushing the toolbar/footer off-screen. Keep an explicit size and
+	# let the Tree scroll internally (see CLAUDE.md "wrap_controls" gotcha).
+	wrap_controls = false
 	visible = false
 	close_requested.connect(hide)
 
@@ -57,11 +60,12 @@ func _ready() -> void:
 
 	box.add_child(_build_footer())
 
-## Loads the saved layout and shows the editor.
+## Loads the saved layout and shows the editor at a fixed size clamped to the app window.
 func open() -> void:
 	_layout = ReturnTypeLayoutStore.current()
 	_rebuild()
-	popup_centered(Vector2i(440, 480))
+	var bound := get_tree().root.size
+	popup_centered(Vector2i(mini(460, bound.x - 60), mini(580, bound.y - 60)))
 
 # --- Construction -----------------------------------------------------------
 
