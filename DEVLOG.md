@@ -17,6 +17,62 @@ when in doubt, `CLAUDE.md` reflects the current standing decision.
 
 ---
 
+## 2026-06-21 — string-enums: inner-class grouping + parameter binding (autocomplete + validator)
+
+Extends string-enums on two axes the user asked for: (1) **organisation** — group related enums as
+inner classes under one container (`Enums.Quality.Rare`) instead of one global `class_name` per enum;
+(2) **IDE-side type intelligence** — even though a `StringName` value can't be a real type, treat a
+parameter as constrained to a strenum's options for autocomplete + validation. Shipped in three
+commits; full gate green each (378 tests).
+
+**Decision context.** A discussion weighed "one file per enum/trait" vs "single file, inner classes."
+Key facts that shaped it: a string-enum value is *always* `StringName` (so neither layout makes it a
+type — the auto-typer already rewrites `var d := Enums.Quality.Rare` → `: StringName`); the engine
+only resolved a global `class_name` holder + a 2-part `Class.member`. The user chose the inner-class
+layout (accepting the engine work) and **name-match + optional hint** binding, and **many traits per
+file**. Inner-class const access (`Outer.Inner.CONST`) is valid stock GDScript, so the on-disk form
+still runs without the IDE.
+
+**1. Inner-class recognition + 3-part resolution** (commit `f6abea2`).
+- `DocumentScanner`: `inner_classes` / `inner_class_body` (indent-bounded) / `inner_class_members`;
+  `inner_strenum_classes` (an inner `class` with ≥1 `const X: StringName`, via `_re_strenum_const`).
+  Added `top_level_symbols` (column-0 decls only) + refactored the per-line extraction into
+  `_line_symbol` (now also emits inner classes as `Kind.CLASS`). Tightened `_re_strenum_holder` to
+  **column 0** so an indented inner `const all` no longer marks the container as a top-level holder.
+- `ProjectClassIndex`: a separate `_inner_strenum` map of qualified names (`Enums.Quality`) with
+  `is_inner_strenum` / `inner_strenum_names`, stale-swept by container prefix on re-edit. Kept legacy
+  `_strenum` untouched so tab/symbol colouring didn't regress.
+- `CompletionEngine._collect_members`: a dotted type resolves as native `enum` first, else as an
+  inner-class strenum (`_inner_strenum_members`); `_collect_members` now reads `top_level_symbols` and
+  qualifies inner `ENUM`/`CLASS` items so `Enums.` → `Quality` and `Enums.Quality.` → `Rare/Epic`.
+  Auto-type-by-value follows the 3-part chain for free. (Deferred: F12 onto an inner member; colouring
+  inner enums like top-level strenums.)
+
+**2. Parameter binding → call-argument autocomplete** (commit `142af75`).
+- `DocumentScanner.func_params` (depth-aware split via `_split_top_level`, names + outer types) and
+  `strenum_hint` (reads `## @strenum param: Enum` lines above the func).
+- `CompletionEngine`: `_argument_context` (bracket-balanced left-scan to the call's open paren + arg
+  index; bails inside an array/dict literal), `_resolve_call`/`_type_call` (params from the current
+  file or a receiver's project type up its extends chain), `_param_strenum` (hint wins, else
+  case-insensitive leaf name-match), wired into `complete()` before the global fallback. Only
+  `StringName`/untyped params are eligible; items insert the fully-qualified `Enums.Quality.Rare`.
+
+**3. Validator lint** (commit `a992c89`).
+- `features/strenum_arg_lint.gd` (`StrenumArgLint`): for each dotted reference in masked code, asks
+  `CompletionEngine.expected_strenum_at` what the argument should be; flags a wrong-enum or non-member
+  reference. **Conservative** — only acts on tokens whose leading part is a known strenum, so
+  variables/literals/plain chains never false-positive. Emitted as a WARNING under the lint gate.
+- New public engine queries it reuses: `expected_strenum_at`, `is_known_strenum`,
+  `strenum_member_values`. `DiagnosticsController` gains a `_strenum` source merged alongside
+  compiler/lint/trait/shadow, fed via `set_strenum_engine` (null-safe); `editor_shell` injects the
+  engine (intel is set up before diagnostics).
+
+**Sugar + traits.** `StringEnumExpander.expand` is now indentation-aware (top-level → global holder,
+indented → inner `class` at the same indent, leaf-prefixed values); `_try_expand_strenum` is unchanged
+(it inserts the returned text, which now carries its own indent). Traits: the many-per-file layout
+needed **no code change** — `TraitBlockParser` already returns every block and `TraitIndex.update_file`
+drops-by-path then re-scans; added a regression test pinning multi-trait registration + per-trait drop.
+
 ## 2026-06-20 — engine documentation v2: bundled prose + rich-text doc tabs (supersedes v1 below)
 
 The first cut (v1, next entry) sourced docs from runtime **ClassDB**, which carries structure but
