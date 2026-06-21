@@ -464,6 +464,13 @@ func rewrite_untyped_declaration(text: String, line: String) -> String:
 		return ""
 	return "%s%s %s: %s = %s" % [m.get_string(1), m.get_string(2), m.get_string(3), inferred, rhs]
 
+## The inferred type of an untyped/inferred `var|const NAME (:=|=) RHS` line, or "" when it isn't such a
+## declaration or the type can't be confidently inferred. Drives the non-invasive inlay type hint —
+## the read-only sibling of rewrite_untyped_declaration (which edits the line in place instead).
+func inferred_decl_type(text: String, line: String) -> String:
+	var m := _re_untyped_decl.search(line)
+	return infer_type(text, m.get_string(4).strip_edges()) if m != null else ""
+
 ## Best-effort type of an initializer: literals, `Type(...)`/`Type.new()`, and clean
 ## identifier/member/call chains. "" when ambiguous (operators, indexing, comments…).
 func infer_type(text: String, expr: String) -> String:

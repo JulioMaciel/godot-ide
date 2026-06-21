@@ -65,6 +65,19 @@ func test_rewrite_untyped_declaration() -> void:
 	assert_eq(_engine.rewrite_untyped_declaration("", "var x: int = 5"), "")
 
 
+func test_inferred_decl_type_for_inlay_hint() -> void:
+	# Drives the inlay hint: just the type, no rewrite.
+	assert_eq(_engine.inferred_decl_type("", "var x := 5"), "int")
+	assert_eq(_engine.inferred_decl_type("", "\tvar p := Vector2(1, 2)"), "Vector2")
+	assert_eq(_engine.inferred_decl_type("", "const NAME := \"hi\""), "String")
+
+
+func test_inferred_decl_type_empty_when_already_typed_or_ambiguous() -> void:
+	assert_eq(_engine.inferred_decl_type("", "var x: int = 5"), "")   # explicit type — no hint
+	assert_eq(_engine.inferred_decl_type("", "var x = a + b"), "")     # ambiguous expression
+	assert_eq(_engine.inferred_decl_type("", "func foo() -> void:"), "")  # not a declaration
+
+
 func test_inner_strenum_chain_completion() -> void:
 	# `Enums.Quality.Rare` form: container class_name with inner `class Quality:` holding StringName consts.
 	var enums := "class_name Enums\n\nclass Quality:\n\tconst Rare: StringName = &\"quality_rare\"\n\tconst Epic: StringName = &\"quality_epic\""

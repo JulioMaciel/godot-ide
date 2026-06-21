@@ -32,6 +32,8 @@ var _diag_messages: Dictionary[int, String] = {}
 var _comment_gutter: LineCommentGutter
 # Live-preview overlay that renders `##` doc lines as rich text when they aren't the caret line.
 var _doc_renderer: DocCommentRenderer
+# Overlay that paints a faint `: Type` after each visible inferred `var x :=` declaration.
+var _inlay_renderer: InlayHintRenderer
 
 const _DIAG_GUTTER := 0
 
@@ -72,6 +74,8 @@ func _ready() -> void:
 	_comment_gutter.toggle_requested.connect(toggle_comment)
 	_doc_renderer = DocCommentRenderer.new()
 	_doc_renderer.attach(self)
+	_inlay_renderer = InlayHintRenderer.new()
+	_inlay_renderer.attach(self)
 
 ## Attaches a document and configures appearance/behaviour. Setting the initial
 ## text must not be reported as a user edit, so the change signal is suppressed.
@@ -91,6 +95,13 @@ func set_trait_provider(provider: Callable) -> void:
 ## engine reference.
 func set_hover_provider(provider: Callable) -> void:
 	_hover_provider = provider
+
+## Supplies the inlay-hint type provider: `cb(full_text, line_text) -> String` (the inferred type of
+## an untyped `var x :=` line, "" otherwise). Decoupled like the hover provider — the view holds no
+## engine reference; it just forwards to the overlay.
+func set_type_hint_provider(provider: Callable) -> void:
+	if _inlay_renderer != null:
+		_inlay_renderer.set_provider(provider)
 
 func _configure(highlighter: CodeHighlighter, tab_size: int) -> void:
 	syntax_highlighter = highlighter
@@ -882,6 +893,8 @@ func refresh_line_decorations() -> void:
 		_comment_gutter.refresh()
 	if _doc_renderer != null:
 		_doc_renderer.queue_redraw()
+	if _inlay_renderer != null:
+		_inlay_renderer.queue_redraw()
 
 ## Replaces one line's text in place (used by auto type-by-value). Does not disturb
 ## the caret on other lines; reported as an edit so the document stays in sync.

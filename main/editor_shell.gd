@@ -613,6 +613,7 @@ func _create_view(doc: EditorDocument, group: EditorGroup) -> CodeEditorView:
 	view.drop_received.connect(_on_view_drop_received.bind(group))
 	view.set_trait_provider(_trait.trait_names)
 	view.set_hover_provider(_hover_card_bbcode.bind(view))
+	view.set_type_hint_provider(_engine.inferred_decl_type)
 	return view
 
 ## Hover provider: the BBCode card for the symbol under (line, column) in `view` — an engine
@@ -1760,7 +1761,7 @@ func _on_setting_changed(section: StringName, key: StringName) -> void:
 			view.indent_size = new_tab_size
 	elif section == SettingsKeys.SECTION_EDITOR and key == SettingsKeys.HIDE_PRIVATE_MEMBERS:
 		_engine.hide_private_members = Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.HIDE_PRIVATE_MEMBERS, true)
-	elif section == SettingsKeys.SECTION_EDITOR and (key == SettingsKeys.HIGHLIGHT_CURRENT_LINE or key == SettingsKeys.LINE_COMMENT_BUTTON or key == SettingsKeys.DOC_COMMENT_PREVIEW):
+	elif section == SettingsKeys.SECTION_EDITOR and (key == SettingsKeys.HIGHLIGHT_CURRENT_LINE or key == SettingsKeys.LINE_COMMENT_BUTTON or key == SettingsKeys.DOC_COMMENT_PREVIEW or key == SettingsKeys.INLAY_TYPE_HINTS):
 		for view in _all_views():
 			view.refresh_line_decorations()
 	elif section == SettingsKeys.SECTION_EDITOR and key == SettingsKeys.DIAGNOSTICS_ENABLED:

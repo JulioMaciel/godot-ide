@@ -50,6 +50,7 @@ func _build() -> void:
 	_add_toggle(vbox, "Autocomplete", SettingsKeys.SECTION_EDITOR, SettingsKeys.AUTOCOMPLETE_ENABLED, true)
 	_add_toggle(vbox, "Auto-save", SettingsKeys.SECTION_EDITOR, SettingsKeys.AUTO_SAVE, true)
 	_add_toggle(vbox, "Auto type by value", SettingsKeys.SECTION_EDITOR, SettingsKeys.AUTO_TYPE_BY_VALUE, true)
+	_add_toggle(vbox, "Inlay type hints (var x := …)", SettingsKeys.SECTION_EDITOR, SettingsKeys.INLAY_TYPE_HINTS, true)
 	_add_toggle(vbox, "Hide private members", SettingsKeys.SECTION_EDITOR, SettingsKeys.HIDE_PRIVATE_MEMBERS, true)
 	_add_toggle(vbox, "Auto-spacing (settle)", SettingsKeys.SECTION_EDITOR, SettingsKeys.AUTO_SPACE, true)
 	_add_toggle(vbox, "Quick symbols (line start)", SettingsKeys.SECTION_EDITOR, SettingsKeys.QUICK_SYMBOLS, false)
