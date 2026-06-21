@@ -70,3 +70,25 @@ func test_inner_const_all_not_top_level_holder() -> void:
 	# An indented inner-class `const all` must NOT mark the container as a top-level string-enum holder.
 	var text := "class_name Enums\n\nclass Quality:\n\tconst Rare: StringName = &\"quality_rare\"\n\tconst all: Array[StringName] = [Rare]"
 	assert_false(DocumentScanner.is_string_enum_holder(text))
+
+
+func test_func_params_parses_names_and_types() -> void:
+	var text := "func apply(quality: StringName, count := 3, items: Array[int]) -> void:\n\tpass"
+	var params := DocumentScanner.func_params(text, "apply")
+	assert_size(params, 3)
+	assert_eq(params[0].name, "quality")
+	assert_eq(params[0].type, "StringName")
+	assert_eq(params[1].name, "count")
+	assert_eq(params[1].type, "")               # `count := 3` is untyped
+	assert_eq(params[2].name, "items")
+	assert_eq(params[2].type, "Array")          # outer type captured, `[int]` dropped
+
+
+func test_func_params_absent_func_is_empty() -> void:
+	assert_empty(DocumentScanner.func_params("func other():\n\tpass", "apply"))
+
+
+func test_strenum_hint_reads_doccomment() -> void:
+	var text := "## @strenum mode: Enums.Quality\nfunc apply(mode: StringName) -> void:\n\tpass"
+	assert_eq(DocumentScanner.strenum_hint(text, "apply", "mode"), "Enums.Quality")
+	assert_eq(DocumentScanner.strenum_hint(text, "apply", "other"), "")  # param not hinted

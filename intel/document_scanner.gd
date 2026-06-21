@@ -22,6 +22,10 @@ static var _re_strenum_holder := RegEx.create_from_string("(?m)^const\\s+all\\s*
 static var _re_inner_class := RegEx.create_from_string("^\\s*class\\s+([A-Za-z_]\\w*)\\s*:")
 # A `const X: StringName` line — marks an inner class as a string-enum (the Enums.Quality.Rare form).
 static var _re_strenum_const := RegEx.create_from_string("^\\s*const\\s+[A-Za-z_]\\w*\\s*:\\s*StringName\\b")
+# A single parameter `name: Type` / `name := default` / `name` — captures the name and (optional) type.
+static var _re_param := RegEx.create_from_string("^([A-Za-z_]\\w*)\\s*(?::\\s*([A-Za-z_][\\w.]*))?")
+# A `## @strenum param: Enums.Quality` binding hint (param "->" denotes the return value).
+static var _re_strenum_hint := RegEx.create_from_string("@strenum\\s+(->|[A-Za-z_]\\w*)\\s*:?\\s*([A-Za-z_][\\w.]*)")
 
 static func extends_base(text: String) -> String:
 	for line in text.split("\n"):
@@ -172,3 +176,58 @@ static func var_type(text: String, var_name: String) -> String:
 		if mi != null:
 			return mi.get_string(1)
 	return ""
+
+## Ordered parameters of `func_name`: an Array of {name, type} ("" type when untyped). [] if not found.
+static func func_params(text: String, func_name: String) -> Array[Dictionary]:
+	var re := RegEx.create_from_string("^\\s*(?:static\\s+)?func\\s+" + func_name + "\\s*\\((.*)\\)")
+	for line in text.split("\n"):
+		var m := re.search(line)
+		if m != null:
+			return _parse_params(m.get_string(1))
+	return []
+
+static func _parse_params(list: String) -> Array[Dictionary]:
+	var result: Array[Dictionary] = []
+	for token in _split_top_level(list, ","):
+		var pm := _re_param.search(token.strip_edges())
+		if pm != null:
+			result.append({name = pm.get_string(1), type = pm.get_string(2)})
+	return result
+
+## The strenum a `## @strenum <param>: <Enum>` hint above `func_name` binds `param_name` to, or "".
+## Use param_name "->" for a return-value hint.
+static func strenum_hint(text: String, func_name: String, param_name: String) -> String:
+	var func_re := RegEx.create_from_string("^\\s*(?:static\\s+)?func\\s+" + func_name + "\\b")
+	var lines := text.split("\n")
+	var func_line := -1
+	for i in lines.size():
+		if func_re.search(lines[i]) != null:
+			func_line = i
+			break
+	if func_line < 0:
+		return ""
+	var j := func_line - 1
+	while j >= 0 and lines[j].strip_edges().begins_with("#"):
+		var hm := _re_strenum_hint.search(lines[j])
+		if hm != null and hm.get_string(1) == param_name:
+			return hm.get_string(2)
+		j -= 1
+	return ""
+
+## Splits `s` on the single char `sep`, ignoring separators nested inside () [] {} (so a typed
+## collection or a constructor default with commas doesn't oversplit a parameter list).
+static func _split_top_level(s: String, sep: String) -> PackedStringArray:
+	var parts := PackedStringArray()
+	var depth := 0
+	var start := 0
+	for i in s.length():
+		var ch := s[i]
+		if ch == "(" or ch == "[" or ch == "{":
+			depth += 1
+		elif ch == ")" or ch == "]" or ch == "}":
+			depth -= 1
+		elif ch == sep and depth == 0:
+			parts.append(s.substr(start, i - start))
+			start = i + 1
+	parts.append(s.substr(start))
+	return parts

@@ -103,9 +103,10 @@ func complete(text: String, line: int, column: int) -> Array[CompletionItem]:
 	var chain := _chain_expression(prefix_region)
 	if not chain.is_empty():
 		return _dedup(_chain_completions(text, chain))
-	# Bare-word (global) position: inside a `match <enum>:` block, offer the enum's cases first
-	# (Rider-style "suggest all enum entries as a match value"), then the usual global symbols.
-	var items := _match_case_completions(text, line, column)
+	# Bare-word (global) position. Rank context-constrained options first: a strenum-bound call
+	# argument (Enums.Quality.Rare), then `match <enum>:` cases, then the usual global symbols.
+	var items := _argument_strenum_items(text, _argument_context(prefix_region))
+	items.append_array(_match_case_completions(text, line, column))
 	items.append_array(_global_completions(text))
 	return _dedup(items)
 
@@ -517,6 +518,133 @@ func _is_current_enum(text: String, name: String) -> bool:
 func _qualify_current_enum(text: String, enum_name: String) -> String:
 	var declared := DocumentScanner.declared_class_name(text)
 	return declared + "." + enum_name if not declared.is_empty() else ""
+
+# --- Call-argument strenum binding --------------------------------------------
+
+## If the caret sits in a call's argument list, returns {func_name, receiver, arg_index}; else {}.
+## Scans left from the caret balancing brackets to the call's unmatched `(`; bails inside an
+## array/dict literal (an unmatched `[`/`{` first).
+func _argument_context(prefix_region: String) -> Dictionary:
+	var depth := 0
+	var arg_index := 0
+	var open_pos := -1
+	var i := prefix_region.length() - 1
+	while i >= 0:
+		var ch := prefix_region[i]
+		if ch == ")" or ch == "]" or ch == "}":
+			depth += 1
+		elif ch == "(":
+			if depth == 0:
+				open_pos = i
+				break
+			depth -= 1
+		elif ch == "[" or ch == "{":
+			if depth == 0:
+				return {}
+			depth -= 1
+		elif ch == "," and depth == 0:
+			arg_index += 1
+		i -= 1
+	if open_pos < 0:
+		return {}
+	var before := prefix_region.substr(0, open_pos).rstrip(" \t")
+	var fn_name := _trailing_identifier(before)
+	if fn_name.is_empty():
+		return {}
+	var head := before.substr(0, before.length() - fn_name.length()).rstrip(" \t")
+	var receiver := head.substr(0, head.length() - 1).strip_edges() if head.ends_with(".") else ""
+	return {func_name = fn_name, receiver = receiver, arg_index = arg_index}
+
+## Strenum option items (`Enums.Quality.Rare`) for the argument under the caret, or [] when the
+## bound parameter isn't strenum-constrained.
+func _argument_strenum_items(text: String, ctx: Dictionary) -> Array[CompletionItem]:
+	if ctx.is_empty():
+		return []
+	var resolved := _resolve_call(text, ctx)
+	var params: Array = resolved.get("params", [])
+	var arg_index: int = ctx.get("arg_index", 0)
+	if arg_index < 0 or arg_index >= params.size():
+		return []
+	var param: Dictionary = params[arg_index]
+	var ptype: String = param.get("type", "")
+	if ptype != "" and ptype != "StringName":
+		return []  # a concretely-typed non-StringName parameter can't be a string-enum
+	var owner_source: String = resolved.get("source", "")
+	var fn_name: String = ctx.get("func_name", "")
+	var param_name: String = param.get("name", "")
+	var qualified := _param_strenum(owner_source, fn_name, param_name)
+	if qualified.is_empty():
+		return []
+	var items: Array[CompletionItem] = []
+	for m in _all_members(qualified):
+		if m.type_name == "StringName":
+			items.append(CompletionItem.new(qualified + "." + m.text, CompletionItem.Kind.ENUM, "strenum", "StringName", CompletionItem.LOC_LOCAL))
+	return items
+
+## Resolves a call's declared parameters and the source declaring it: {params, source}.
+func _resolve_call(text: String, ctx: Dictionary) -> Dictionary:
+	var fn_name: String = ctx.get("func_name", "")
+	var receiver: String = ctx.get("receiver", "")
+	if receiver.is_empty():
+		var params := DocumentScanner.func_params(text, fn_name)
+		if not params.is_empty():
+			return {params = params, source = text}
+		return _type_call(_self_base(text), fn_name)
+	var rtype := _self_base(text) if receiver == "self" else _expression_type(text, receiver)
+	return _type_call(rtype, fn_name) if not rtype.is_empty() else {params = [], source = ""}
+
+## Walks `type_name` and its bases for the project source declaring `fn_name`; returns its params.
+func _type_call(type_name: String, fn_name: String) -> Dictionary:
+	var current := type_name
+	var visited: Dictionary[String, bool] = {}
+	while not current.is_empty() and not visited.has(current):
+		visited[current] = true
+		var path := _project_index.path_of(current)
+		if path.is_empty():
+			return {params = [], source = ""}  # engine type — no project source
+		var source := _source_text(path)
+		var params := DocumentScanner.func_params(source, fn_name)
+		if not params.is_empty():
+			return {params = params, source = source}
+		current = DocumentScanner.extends_base(source)
+		if current.is_empty():
+			current = _IMPLICIT_BASE
+	return {params = [], source = ""}
+
+## The strenum a parameter binds to: an explicit `## @strenum` hint wins, else a name-match of the
+## param to a known strenum's leaf name (case-insensitive). "" when unbound.
+func _param_strenum(owner_source: String, fn_name: String, param_name: String) -> String:
+	if not owner_source.is_empty():
+		var hinted := DocumentScanner.strenum_hint(owner_source, fn_name, param_name)
+		if not hinted.is_empty() and _is_known_strenum(hinted):
+			return hinted
+	return _strenum_by_leaf(param_name)
+
+func _is_known_strenum(qualified: String) -> bool:
+	return _project_index.is_inner_strenum(qualified) or _project_index.is_strenum(qualified)
+
+## The known strenum whose leaf name equals `leaf` (case-insensitive), inner enums first, or "".
+func _strenum_by_leaf(leaf: String) -> String:
+	if leaf.is_empty():
+		return ""
+	var target := leaf.to_lower()
+	for q in _project_index.inner_strenum_names():
+		if _leaf_of(q).to_lower() == target:
+			return q
+	for q in _project_index.strenum_names():
+		if q.to_lower() == target:
+			return q
+	return ""
+
+func _leaf_of(qualified: String) -> String:
+	var dot := qualified.rfind(".")
+	return qualified.substr(dot + 1) if dot >= 0 else qualified
+
+func _trailing_identifier(s: String) -> String:
+	var start := s.length()
+	while start > 0 and _is_ident_char(s[start - 1]):
+		start -= 1
+	return s.substr(start)
 
 # --- Match-on-enum cases ------------------------------------------------------
 

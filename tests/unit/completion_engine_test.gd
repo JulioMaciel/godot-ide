@@ -84,3 +84,29 @@ func test_inner_strenum_member_type_is_stringname() -> void:
 	_engine.refresh_file("res://enums.gd", enums)
 	_engine.set_text_provider(func(p: String) -> String: return enums if p == "res://enums.gd" else "")
 	assert_eq(_engine.infer_type("", "Enums.Quality.Rare"), "StringName")
+
+
+func _with_enums() -> void:
+	var enums := "class_name Enums\n\nclass Quality:\n\tconst Rare: StringName = &\"quality_rare\"\n\tconst Epic: StringName = &\"quality_epic\""
+	_engine.refresh_file("res://enums.gd", enums)
+	_engine.set_text_provider(func(p: String) -> String: return enums if p == "res://enums.gd" else "")
+
+
+func test_argument_completion_binds_strenum_by_param_name() -> void:
+	_with_enums()
+	# Param `quality` name-matches strenum leaf `Quality`; filling the arg offers its options.
+	var doc := "func apply(quality: StringName) -> void:\n\tpass\nfunc use():\n\tapply("
+	assert_has_all(_texts(_engine.complete(doc, 3, 7)), ["Enums.Quality.Rare", "Enums.Quality.Epic"])
+
+
+func test_argument_completion_binds_strenum_by_hint() -> void:
+	_with_enums()
+	# Param `mode` doesn't name-match, but a `## @strenum` hint binds it.
+	var doc := "## @strenum mode: Enums.Quality\nfunc apply(mode: StringName) -> void:\n\tpass\nfunc use():\n\tapply("
+	assert_has(_texts(_engine.complete(doc, 4, 7)), "Enums.Quality.Rare")
+
+
+func test_argument_completion_skips_non_stringname_param() -> void:
+	_with_enums()
+	var doc := "func apply(quality: int) -> void:\n\tpass\nfunc use():\n\tapply("
+	assert_false("Enums.Quality.Rare" in _texts(_engine.complete(doc, 3, 7)))
