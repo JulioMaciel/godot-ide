@@ -45,6 +45,7 @@ var _quick_fix_options: Array[QuickFixOption] = []
 var _scan_runner: ProjectDiagnosticsRunner
 var _editor_menu: EditorContextMenu
 var _return_type_menu: ReturnTypeMenu
+var _return_type_list_dialog: ReturnTypeListDialog
 var _color_dialog: ColorPickerDialog
 var _pending_color_id: StringName = &""
 
@@ -94,6 +95,9 @@ func _setup_shortcuts() -> void:
 	_settings_panel = SettingsPanel.new()
 	add_child(_settings_panel)
 	_settings_panel.setup(_shortcuts)
+	_return_type_list_dialog = ReturnTypeListDialog.new()
+	add_child(_return_type_list_dialog)
+	_settings_panel.customize_return_types_requested.connect(_return_type_list_dialog.open)
 	_rename_dialog = RenameDialog.new()
 	add_child(_rename_dialog)
 	_rename_dialog.rename_confirmed.connect(_on_rename_confirmed)
@@ -924,19 +928,32 @@ func _on_editor_context(line: int, column: int, screen_pos: Vector2, view: CodeE
 ## Builds + shows the return-type picker (only types, incl. strenums as StringName) for the func on
 ## `line`. Each pick rewrites the `-> Type` and seeds a default return.
 func _show_return_type_menu(view: CodeEditorView, line: int, screen_pos: Vector2) -> void:
-	var opts := ReturnTypeCatalog.options(
+	# The picker tree follows the user's saved layout (reorder + groups); it's rebuilt on every
+	# right-click so settings-panel edits take effect immediately, with no refresh signal.
+	var tree := ReturnTypeCatalog.build(
+		ReturnTypeLayoutStore.current(),
 		DocumentScanner.enum_values(view.text),
 		_engine.project_class_names(),
 		_engine.strenum_class_names(),
 		_engine.inner_strenum_names())
-	var labels: Array[String] = []
-	var colors := PackedColorArray()
-	var actions: Array[Callable] = []
-	for opt in opts:
-		labels.append(str(opt.label))
-		colors.append(_return_type_color(opt))
-		actions.append(_apply_return_type.bind(view, line, str(opt.type), str(opt.default)))
-	_return_type_menu.show_types(labels, colors, actions, Vector2i(screen_pos))
+	var entries: Array = []
+	for entry in tree:
+		if entry.has("group"):
+			var items: Array = []
+			for opt in entry.items:
+				items.append(_return_type_leaf(view, line, opt))
+			entries.append({group = str(entry.group), items = items})
+		else:
+			entries.append(_return_type_leaf(view, line, entry))
+	_return_type_menu.show_tree(entries, Vector2i(screen_pos))
+
+## A render-tree leaf for one catalog option: its label, editor syntax colour, and the apply action.
+func _return_type_leaf(view: CodeEditorView, line: int, opt: Dictionary) -> Dictionary:
+	return {
+		label = str(opt.label),
+		color = _return_type_color(opt),
+		action = _apply_return_type.bind(view, line, str(opt.type), str(opt.default)),
+	}
 
 ## The editor syntax colour for a return-type option (per-name override → category → default), so the
 ## picker swatches each entry like the editor paints that token. Mirrors GdScriptHighlighterFactory.

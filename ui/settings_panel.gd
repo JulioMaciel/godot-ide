@@ -4,6 +4,9 @@ extends PopupWindow
 ## autoload; shortcut rows go through a ShortcutRegistry. Presentation only — it persists
 ## values and lets the shell react to Settings.settings_changed for live theme/tab updates.
 
+## Emitted when the user clicks "Customize return-type list…"; the shell opens the editor dialog.
+signal customize_return_types_requested
+
 var _registry: ShortcutRegistry
 var _capture_buttons: Dictionary[StringName, ShortcutCaptureButton] = {}
 
@@ -54,6 +57,7 @@ func _build() -> void:
 	_add_toggle(vbox, "New-line keyword sugar (v→var)", SettingsKeys.SECTION_EDITOR, SettingsKeys.NEWLINE_SUGAR, true)
 	_add_toggle(vbox, "Var value sugar (var x 9→typed)", SettingsKeys.SECTION_EDITOR, SettingsKeys.VAR_VALUE_SUGAR, true)
 	_add_toggle(vbox, "Force return type (→ void default)", SettingsKeys.SECTION_EDITOR, SettingsKeys.FORCE_RETURN_TYPE, true)
+	_add_button(vbox, "Return-type picker list", "Customize…", func() -> void: customize_return_types_requested.emit())
 	_add_toggle(vbox, "Highlight current line", SettingsKeys.SECTION_EDITOR, SettingsKeys.HIGHLIGHT_CURRENT_LINE, true)
 	_add_toggle(vbox, "Line comment button", SettingsKeys.SECTION_EDITOR, SettingsKeys.LINE_COMMENT_BUTTON, true)
 	_add_toggle(vbox, "Doc comment preview (## rich text)", SettingsKeys.SECTION_EDITOR, SettingsKeys.DOC_COMMENT_PREVIEW, true)
@@ -103,6 +107,16 @@ func _add_number(parent: Control, label: String, section: StringName, key: Strin
 	spin.value = Settings.get_int(section, key, default_value)
 	spin.value_changed.connect(func(v: float) -> void: Settings.set_int(section, key, int(v)))
 	row.add_child(spin)
+	parent.add_child(row)
+
+## A row whose trailing control is a push button (e.g. "open a sub-editor").
+func _add_button(parent: Control, label: String, button_text: String, on_pressed: Callable) -> void:
+	var row := _row(label)
+	var button := Button.new()
+	button.text = button_text
+	button.focus_mode = Control.FOCUS_NONE
+	button.pressed.connect(on_pressed)
+	row.add_child(button)
 	parent.add_child(row)
 
 func _add_shortcut_row(parent: Control, action: StringName) -> void:

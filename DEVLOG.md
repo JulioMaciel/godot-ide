@@ -61,6 +61,48 @@ assert `restore()` re-pins / nudges), plus integration tests through the real va
 / strenum Enter transforms assert the first visible line holds. Full suite green (461), parse clean,
 EXE rebuilt.
 
+## 2026-06-21 — customizable return-type picker (user order + groups)
+
+The picker list is now **user-customizable in Settings**: reorder entries and gather types into named
+**groups** that render as hover-expand submenus. Default behaviour is unchanged (a flat layout
+identical to the old order).
+
+- **Model — `features/return_type_layout.gd` (`ReturnTypeLayout`, pure).** A *layout* is an ordered
+  `Array` of leaf tokens (`String`: a static type, or a category placeholder `@enums`/`@classes`/
+  `@strenums`) and one-level groups (`{group, items}`). `default_layout()` = `void` + builtins−Variant
+  + the three placeholders (expands to exactly the old flat order). JSON (de)serialise with a
+  default fallback (instance `JSON.parse()` to avoid logging on bad input). Path-based edit ops
+  (`[i]` top-level / `[gi, ii]` in-group), all pure: `move`, `remove` (a removed group un-nests its
+  items so types aren't lost), `add_type`, `new_group`, `move_into_group`, `move_out`, `rename_group`,
+  `available_types`.
+- **Persistence — `features/return_type_layout_store.gd` (`ReturnTypeLayoutStore`).** JSON string in
+  Settings (`SECTION_EDITOR`/`RETURN_TYPE_LAYOUT`), paralleling `SyntaxColorStore`: `current()` /
+  `save()` / `reset()`.
+- **Catalog — `ReturnTypeCatalog.build(layout, …)`** now returns a *tree*: top-level leaf options
+  `{label,type,default,kind}` and groups `{group, items:[options]}`. A shared `_expand` fans a
+  placeholder out to its live options; whole-tree de-dup; empty groups/placeholders dropped. The old
+  `options(...)` stays as a thin wrapper over `build(default_layout(), …)`, so prior call sites/tests
+  are unchanged.
+- **Picker — `ReturnTypeMenu.show_tree(entries)`** renders leaves as coloured-swatch items and groups
+  as child `PopupMenu` submenus (`add_submenu_item`); all items index one `_actions` array, every
+  submenu's `id_pressed` routes to the same dispatch; submenu nodes get unique sequential names and
+  are freed on each show. The shell's `_show_return_type_menu` loads the layout, builds the tree, and
+  maps it to a render-tree (`_return_type_leaf`).
+- **Editor — `ui/return_type_list_dialog.gd` (`ReturnTypeListDialog`, `PopupWindow`).** A `Tree`
+  mirrors the layout (group rows inline-editable for rename; each leaf shows its syntax-colour swatch);
+  a button toolbar (Up/Down, New group, **Move into group ▾** + **Add type ▾** `MenuButton`s, Move out,
+  Remove, Reset to default, Close) runs a `ReturnTypeLayout` op → `ReturnTypeLayoutStore.save` →
+  rebuild. Self-contained (static tokens/placeholders only; no live engine). Opened from a new
+  **"Customize…"** button in the settings panel (`customize_return_types_requested` signal → shell owns
+  the dialog).
+
+Tests: `return_type_layout_test` (model + every op), `return_type_layout_store_test`
+(`settings_test_case`), extended `return_type_catalog_test` (`build` tree / groups / placeholder
+expansion / empty-drop). The dialog + submenu wiring are UI/integration paths. Full suite 475/475
+green; EXE rebuilt.
+
+---
+
 ## 2026-06-21 — force explicit function return types + right-click return-type picker
 
 Every function should declare a concrete return type (the strict-typing rule). Two mechanisms,

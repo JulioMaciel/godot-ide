@@ -67,6 +67,35 @@ func test_no_duplicate_labels() -> void:
 	assert_eq(_find(opts, "Quality")["type"], "StringName")
 
 
+func test_build_with_group_yields_submenu() -> void:
+	var layout: Array = ["void", ReturnTypeLayout.make_group("Vectors", ["Vector2", "Vector3"]), "@strenums"]
+	var tree := ReturnTypeCatalog.build(layout, {}, PackedStringArray(),
+		PackedStringArray(["Quality"]), PackedStringArray())
+	assert_eq(tree[0]["label"], "void")                       # leaf first
+	assert_eq(tree[1]["group"], "Vectors")                    # group entry
+	assert_eq(tree[1]["items"].size(), 2)
+	assert_eq(tree[1]["items"][0]["label"], "Vector2")
+	assert_eq(tree[1]["items"][0]["kind"], ReturnTypeCatalog.Kind.BUILTIN)
+	assert_eq(tree[2]["label"], "Quality")                    # @strenums expanded after the group
+	assert_eq(tree[2]["type"], "StringName")
+
+
+func test_build_drops_empty_group_and_placeholder() -> void:
+	# An empty group and a placeholder with no live items contribute nothing.
+	var layout: Array = ["void", ReturnTypeLayout.make_group("Empty", []), "@classes"]
+	var tree := ReturnTypeCatalog.build(layout, {}, PackedStringArray(), PackedStringArray(), PackedStringArray())
+	assert_eq(tree.size(), 1)
+	assert_eq(tree[0]["label"], "void")
+
+
+func test_build_honours_custom_order() -> void:
+	var tree := ReturnTypeCatalog.build(["bool", "int"], {}, PackedStringArray(),
+		PackedStringArray(), PackedStringArray())
+	assert_eq(tree[0]["label"], "bool")
+	assert_eq(tree[1]["label"], "int")
+	assert_eq(tree.size(), 2)
+
+
 func _find(opts: Array[Dictionary], label: String) -> Dictionary:
 	for opt in opts:
 		if opt["label"] == label:
