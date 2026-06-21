@@ -24,5 +24,12 @@ func test_untyped_symbol_omits_the_type_separator() -> void:
 	assert_true(not card.contains(":"))  # no `name : Type` separator when type is unknown
 
 
+func test_member_card_qualifies_with_owner() -> void:
+	var card := LocalSymbolCard.render({name = "health", kind = "variable", type = "int", owner = "Foo", value = ""})
+	assert_contains(card, "Foo")
+	assert_contains(card, "health")
+	assert_contains(card, "int")
+
+
 func test_empty_name_renders_nothing() -> void:
 	assert_eq(LocalSymbolCard.render({name = "", kind = "variable", type = "int", value = ""}), "")

@@ -319,6 +319,69 @@ func _decl_symbol(text: String, name: String) -> Dictionary:
 func _value_kind(keyword: String) -> String:
 	return "constant" if keyword == "const" else "variable"
 
+## Resolves a member access `receiver.member` under (line, column) to a **project** member descriptor
+## {name, kind, type, value, owner} — a user-declared field/method/const/signal/enum on the receiver's
+## project type (or a project ancestor). Returns {} for a bare identifier, an engine receiver, or an
+## engine member (those keep their rich doc card via native_symbol_at). The shell tries this first so a
+## user member wins over native_symbol_at's pre-existing "point at the native base" fallback.
+func member_symbol_at(text: String, line: int, column: int) -> Dictionary:
+	var lines := text.split("\n")
+	if line < 0 or line >= lines.size():
+		return {}
+	var line_text: String = lines[line]
+	var caret := mini(column, line_text.length())
+	var word := _identifier_at(line_text, caret)
+	if word.is_empty():
+		return {}
+	var start := caret - _ident_start_offset(line_text, caret)
+	var before := line_text.substr(0, start).rstrip(" \t")
+	if not before.ends_with("."):
+		return {}  # not a member access
+	var receiver := _chain_expression(before)
+	if receiver.is_empty():
+		return {}
+	if receiver == "self":
+		# Own (current-file) members first, then up the extends chain.
+		var own := _member_descriptor(DocumentScanner.top_level_symbols(text), word, DocumentScanner.declared_class_name(text))
+		return own if not own.is_empty() else _project_member(_self_base(text), word)
+	var receiver_type := _expression_type(text, receiver)
+	return _project_member(receiver_type, word) if not receiver_type.is_empty() else {}
+
+## A descriptor for `member` when it's declared by the project type `type_name` (or a project ancestor)
+## — i.e. user code. {} once the walk reaches an engine base (native_symbol_at owns engine members).
+func _project_member(type_name: String, member: String) -> Dictionary:
+	var current := type_name
+	var visited: Dictionary[String, bool] = {}
+	while not current.is_empty() and not visited.has(current):
+		visited[current] = true
+		var path := _project_index.path_of(current)
+		if path.is_empty():
+			return {}  # engine/native base — not a project member
+		var source := _source_text(path)
+		var hit := _member_descriptor(DocumentScanner.top_level_symbols(source), member, current)
+		if not hit.is_empty():
+			return hit
+		current = DocumentScanner.extends_base(source)
+		if current.is_empty():
+			current = _IMPLICIT_BASE
+	return {}
+
+## Finds `member` among `members`, returning {name, kind, type, value, owner} or {} when absent.
+func _member_descriptor(members: Array[CompletionItem], member: String, owner: String) -> Dictionary:
+	for item in members:
+		if item.text == member:
+			return {name = member, kind = _member_kind_label(item.kind), type = item.type_name, value = "", owner = owner}
+	return {}
+
+func _member_kind_label(kind: int) -> String:
+	match kind:
+		CompletionItem.Kind.FUNCTION: return "method"
+		CompletionItem.Kind.CONSTANT: return "constant"
+		CompletionItem.Kind.SIGNAL: return "signal"
+		CompletionItem.Kind.ENUM: return "enum"
+		CompletionItem.Kind.CLASS: return "class"
+		_: return "variable"
+
 ## True when `name` is an engine class (ClassDB) that isn't shadowed by a project `class_name`.
 func _is_native_class(name: String) -> bool:
 	return not name.is_empty() and ClassDB.class_exists(name) and _project_index.path_of(name).is_empty()

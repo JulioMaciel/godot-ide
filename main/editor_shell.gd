@@ -621,6 +621,11 @@ func _create_view(doc: EditorDocument, group: EditorGroup) -> CodeEditorView:
 func _hover_card_bbcode(line: int, column: int, view: CodeEditorView) -> String:
 	if view.document == null:
 		return ""
+	# A user-declared member on a project receiver (`myFoo.bar`) — claimed before native_symbol_at, whose
+	# member-access fallback would otherwise point at the native base class.
+	var member := _engine.member_symbol_at(view.text, line, column)
+	if not member.is_empty():
+		return LocalSymbolCard.render(member)
 	var native := _engine.native_symbol_at(view.text, view.document.path, line, column)
 	if not native.is_empty():
 		if String(native.member).is_empty():

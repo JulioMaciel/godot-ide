@@ -5,8 +5,9 @@ class_name LocalSymbolCard
 
 const _VALUE_LIMIT := 80  # keep a const's inlined value compact
 
-## Renders {name, kind, type, value} → BBCode. `type` may be "" (undeclared/uninferrable) and `value`
-## "" (only constants carry one). Returns "" when there's no name (nothing to show).
+## Renders {name, kind, type, value, owner} → BBCode. `type` may be "" (undeclared/uninferrable),
+## `value` "" (only constants carry one), and `owner` "" (a bare local; a member prefixes `Owner.`).
+## Returns "" when there's no name (nothing to show).
 static func render(symbol: Dictionary) -> String:
 	var name := String(symbol.get("name", ""))
 	if name.is_empty():
@@ -14,7 +15,9 @@ static func render(symbol: Dictionary) -> String:
 	var kind := String(symbol.get("kind", "variable"))
 	var type := String(symbol.get("type", ""))
 	var value := String(symbol.get("value", ""))
-	var head := "[b][color=#%s]%s[/color][/b]" % [_hex(_name_color(kind)), name]
+	var owner := String(symbol.get("owner", ""))
+	var qualified := name if owner.is_empty() else "[color=#%s]%s[/color].%s" % [_hex(ThemeProvider.TYPE), owner, name]
+	var head := "[b][color=#%s]%s[/color][/b]" % [_hex(_name_color(kind)), qualified]
 	if not type.is_empty():
 		head += " [color=#%s]:[/color] [color=#%s]%s[/color]" % [
 			_hex(ThemeProvider.FG_DIM), _hex(ThemeProvider.TYPE), type]
