@@ -17,6 +17,49 @@ when in doubt, `CLAUDE.md` reflects the current standing decision.
 
 ---
 
+## 2026-06-21 — force explicit function return types + right-click return-type picker
+
+Every function should declare a concrete return type (the strict-typing rule). Two mechanisms,
+gated by **`editor/force_return_type`** (default on):
+
+**1. Default to `-> void`.**
+- The `f` new-line sugar now expands to `func () -> void:` (caret still before `(` to type the name);
+  see `features/new_line_sugar.gd`, covered by `new_line_sugar_test`.
+- A hand-typed header gets it on Enter: `_try_add_return_type` in `ui/code_editor_view.gd` (added to
+  the Enter chain beside `_try_expand_var_value`). When the caret is at the end of a `func ...():`
+  header with no `->`, it rewrites the line via `ReturnTypeSugar.with_void` and drops to an indented
+  body line. `ReturnTypeSugar.needs_void` only matches a *bare* header ending in `:` (a one-liner
+  `func f(): pass` or `=> …` body, or an already-typed header, is left alone — the greedy
+  `\(.*\)\s*:\s*$` excludes anything with an arrow between `)` and `:`).
+
+**2. Right-click the return type → type picker (overrides the normal context menu).**
+- `ReturnTypeSugar.return_type_span(line)` gives the `{start, end, type}` of the `-> Type` token. In
+  `editor_shell._on_editor_context`, if the click column falls in that span, we show
+  `ReturnTypeMenu` (a types-only `PopupMenu`, no nav/colour/convert entries) and `return` early — so
+  "always and only offers type options".
+- The list is `ReturnTypeCatalog.options(...)`: `void` → builtins (no `Variant` — the feature forces
+  concrete types) → current-file enums → project classes → **strenums** (own label, but **type =
+  `StringName`** since a strenum can't be a real type). Strenum holders aren't double-listed as plain
+  classes. Built from engine accessors (`project_class_names`, `strenum_class_names`, the new
+  `inner_strenum_names`) + `DocumentScanner.enum_values`.
+- Picking applies via `editor_shell._apply_return_type`: `ReturnTypeSugar.replace_return_type` swaps
+  the `-> Type`, then `ReturnInserter.with_return` seeds a `return <default>` as the body's last
+  statement — but only when the body has **no** `return` yet (conservative; a bare `return` or any
+  existing one skips it). A sole `pass` body is replaced; a trailing blank before the next sibling is
+  preserved. One whole-buffer `set_document_text` keeps the doc/lint in sync.
+- Defaults come from `ReturnDefaults.value_for`: void → "" (no insert), int→`0`, float→`0.0`,
+  bool→`false`, String→`""`, StringName→`&""`, NodePath→`^""`, Array→`[]`, Dictionary→`{}`, other
+  builtins → `Type()`, object/user/engine types → `null`; an enum defaults to its first member
+  (`Enum.MEMBER`, else `0`).
+
+**Layout (SRP, all pure + unit-tested):** `features/return_type_sugar.gd`, `features/return_defaults.gd`,
+`features/return_inserter.gd`, `features/return_type_catalog.gd`, `ui/return_type_menu.gd`. Suites:
+`return_type_sugar_test` / `return_defaults_test` / `return_inserter_test` / `return_type_catalog_test`
+(the Enter-trigger + right-click wiring are integration paths, covered indirectly like the other
+sugars). Full suite 451/451 green; EXE rebuilt.
+
+---
+
 ## 2026-06-21 — typed var-value shorthand (`var x 9 ` → `var x: int = 9`); vector sugar folded in
 
 Generalises the morning's vector sugar (below) into one **`=`-less** typed var-value shorthand, per

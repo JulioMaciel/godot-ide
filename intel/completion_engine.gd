@@ -55,6 +55,11 @@ func project_class_names() -> PackedStringArray:
 func strenum_class_names() -> PackedStringArray:
 	return _project_index.strenum_names()
 
+## Qualified inner string-enum holders (`Enums.Quality`) — the return-type picker lists these
+## alongside top-level holders (both map to the `StringName` type).
+func inner_strenum_names() -> PackedStringArray:
+	return _project_index.inner_strenum_names()
+
 ## Names that get the dedicated string-enum colour in the editor: top-level holder class names plus
 ## the leaf names of inner-class holders (`Enums.Quality` → `Quality`). Whole-word keyword colouring
 ## can't see the container, so the leaf is coloured — same behaviour/limitation as a top-level holder.

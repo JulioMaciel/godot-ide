@@ -44,6 +44,7 @@ var _quick_fix_menu: QuickFixMenu
 var _quick_fix_options: Array[QuickFixOption] = []
 var _scan_runner: ProjectDiagnosticsRunner
 var _editor_menu: EditorContextMenu
+var _return_type_menu: ReturnTypeMenu
 var _color_dialog: ColorPickerDialog
 var _pending_color_id: StringName = &""
 
@@ -352,6 +353,8 @@ func _wire() -> void:
 	_editor_menu = EditorContextMenu.new()
 	add_child(_editor_menu)
 	_editor_menu.bulk_chosen.connect(_on_bulk_color)
+	_return_type_menu = ReturnTypeMenu.new()
+	add_child(_return_type_menu)
 	_color_dialog = ColorPickerDialog.new()
 	add_child(_color_dialog)
 	_color_dialog.picked.connect(_on_color_picked)
@@ -888,6 +891,12 @@ func _on_editor_context(line: int, column: int, screen_pos: Vector2, view: CodeE
 		return
 	view.set_caret_line(line)
 	view.set_caret_column(column)
+	# A click on a function's return type overrides every other entry: offer only types (the
+	# return-type picker), so the user can replace `void` and seed a default return.
+	var span := ReturnTypeSugar.return_type_span(view.get_line(line))
+	if not span.is_empty() and column >= int(span.start) and column <= int(span.end):
+		_show_return_type_menu(view, line, screen_pos)
+		return
 	var info := _engine.classify_token(view.text, line, column, _trait_names())
 	var name: String = info.name
 	var category: int = info.category
@@ -911,6 +920,38 @@ func _on_editor_context(line: int, column: int, screen_pos: Vector2, view: CodeE
 		actions.append(_convert_strenum.bind(line))
 	_append_string_type_actions(labels, actions, view.get_line(line), line)
 	_editor_menu.show_actions(labels, actions, Vector2i(screen_pos))
+
+## Builds + shows the return-type picker (only types, incl. strenums as StringName) for the func on
+## `line`. Each pick rewrites the `-> Type` and seeds a default return.
+func _show_return_type_menu(view: CodeEditorView, line: int, screen_pos: Vector2) -> void:
+	var opts := ReturnTypeCatalog.options(
+		DocumentScanner.enum_values(view.text),
+		_engine.project_class_names(),
+		_engine.strenum_class_names(),
+		_engine.inner_strenum_names())
+	var labels: Array[String] = []
+	var actions: Array[Callable] = []
+	for opt in opts:
+		labels.append(str(opt.label))
+		actions.append(_apply_return_type.bind(view, line, str(opt.type), str(opt.default)))
+	_return_type_menu.show_types(labels, actions, Vector2i(screen_pos))
+
+## Applies a chosen return type to the func on `line`: swaps the `-> Type`, then (when the body has no
+## `return` yet) appends `return <default>`. One whole-buffer edit so the document/lint stay in sync.
+func _apply_return_type(view: CodeEditorView, line: int, new_type: String, default_value: String) -> void:
+	if view != _active_group.active_view:
+		return
+	var header := ReturnTypeSugar.replace_return_type(view.get_line(line), new_type)
+	var span := ReturnTypeSugar.return_type_span(header)
+	var caret_col: int = int(span.end) if not span.is_empty() else header.length()
+	var lines := view.text.split("\n")
+	if line < 0 or line >= lines.size():
+		return
+	lines[line] = header
+	var working := "\n".join(lines)
+	var seeded := ReturnInserter.with_return(working, line, default_value)
+	var final_text: String = seeded.text if not seeded.is_empty() else working
+	view.set_document_text(final_text, line, caret_col)
 
 ## On a var/const declaration line, offers the StringName⇄String escape hatch. The IDE makes every
 ## string literal a StringName by default, so "Convert to String" is the only way to get a plain

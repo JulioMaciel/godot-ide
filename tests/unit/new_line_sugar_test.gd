@@ -9,7 +9,7 @@ func test_expands_known_prefixes() -> void:
 	assert_eq(v["caret"], 4)
 
 	var f := NewLineSugar.expand("f")
-	assert_eq(f["text"], "func ():")
+	assert_eq(f["text"], "func () -> void:")  # return type forced to void by default
 	assert_eq(f["caret"], 5)  # caret before "(" to type the name
 
 	var iff := NewLineSugar.expand("if")

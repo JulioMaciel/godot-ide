@@ -186,7 +186,7 @@ func _gui_input(event: InputEvent) -> void:
 		confirm_code_completion()
 		insert_text_at_caret(".")
 		accept_event()
-	elif (key.keycode == KEY_ENTER or key.keycode == KEY_KP_ENTER) and get_code_completion_selected_index() < 0 and (_try_expand_trait() or _try_expand_strenum() or _try_expand_var_value()):
+	elif (key.keycode == KEY_ENTER or key.keycode == KEY_KP_ENTER) and get_code_completion_selected_index() < 0 and (_try_expand_trait() or _try_expand_strenum() or _try_add_return_type() or _try_expand_var_value()):
 		accept_event()
 
 ## Forces a completion popup even with an empty word. CodeEdit needs the char
@@ -592,6 +592,38 @@ func _try_expand_var_value() -> bool:
 
 func _var_value_enabled() -> bool:
 	return Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.VAR_VALUE_SUGAR, true)
+
+## Enter on a `func ...():` header that lacks a return type forces `-> void` in, then drops to an
+## indented body line ("complete and move on"). Returns true (consumes Enter) when it fired. The `f`
+## sugar already emits `-> void`, so this only fires on a hand-typed header. Gated by
+## `editor/force_return_type`. Reported as an edit so the tab/auto-save/lint react.
+func _try_add_return_type() -> bool:
+	if not _force_return_type_enabled():
+		return false
+	var line := get_caret_line()
+	var line_text := get_line(line)
+	if get_caret_column() != line_text.length():
+		return false  # only when the caret sits at the end of the header
+	if _in_string_or_comment(line_text, line_text.length()):
+		return false
+	if not ReturnTypeSugar.needs_void(line_text):
+		return false
+	var new_line := ReturnTypeSugar.with_void(line_text)
+	var indent := new_line.substr(0, new_line.length() - new_line.strip_edges(true, false).length())
+	_suppress_text_signal = true
+	remove_text(line, 0, line, line_text.length())
+	set_caret_line(line)
+	set_caret_column(0)
+	insert_text_at_caret(new_line + "\n" + indent + "\t")  # body is one level deeper than the header
+	_suppress_text_signal = false
+	if document != null:
+		document.text = text
+		document.is_modified = true
+		text_edited.emit(document)
+	return true
+
+func _force_return_type_enabled() -> bool:
+	return Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.FORCE_RETURN_TYPE, true)
 
 ## Typing `[` to start a Dictionary literal value swaps it to `{` (Dictionary syntax),
 ## keeping the auto-closed pair and the caret between the braces. Same-line decl only.

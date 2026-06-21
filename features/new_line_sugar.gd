@@ -9,7 +9,7 @@ const _TABLE := {
 	"v": ["var ", 4],
 	"co": ["const ", 6],
 	"cl": ["class ", 6],
-	"f": ["func ():", 5],     # caret before "(" → type the function name
+	"f": ["func () -> void:", 5],   # caret before "(" → type the name; return type forced to void
 	"ret": ["return ", 7],
 	"en": ["enum ", 5],
 	"sig": ["signal ", 7],

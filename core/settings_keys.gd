@@ -27,6 +27,7 @@ const QUICK_SYMBOLS := &"quick_symbols"
 const INPUT_SHIFTING := &"input_shifting"
 const NEWLINE_SUGAR := &"newline_sugar"   # empty-line prefix auto-expands to a keyword (v→var …)
 const VAR_VALUE_SUGAR := &"var_value_sugar" # `var x 9 ` → `var x: int = 9` (int/float/bool/StringName/Vector)
+const FORCE_RETURN_TYPE := &"force_return_type" # funcs default to `-> void`; right-click the type to change it
 const HIGHLIGHT_CURRENT_LINE := &"highlight_current_line"  # tint the line the caret sits on
 const LINE_COMMENT_BUTTON := &"line_comment_button"        # floating comment toggle on the focused line
 const DOC_COMMENT_PREVIEW := &"doc_comment_preview"        # render `##` doc lines as rich text when unfocused
