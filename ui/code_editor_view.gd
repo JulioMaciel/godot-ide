@@ -261,12 +261,14 @@ func _try_expand_strenum() -> bool:
 	var expanded := StringEnumExpander.expand(line_text)
 	if expanded.is_empty():
 		return false
+	var anchor := ScrollAnchor.new(self)  # keep the first visible line fixed across the multi-line insert
 	_suppress_text_signal = true
 	remove_text(line, 0, line, line_text.length())
 	set_caret_line(line)
 	set_caret_column(0)
 	insert_text_at_caret(expanded)
 	_suppress_text_signal = false
+	anchor.restore()
 	return true
 
 ## On Enter, expands a `#t TraitName` line into the trait's read-only mirror block. Only
@@ -295,12 +297,14 @@ func _trait_known(trait_name: String) -> bool:
 func insert_trait_block(block_text: String) -> void:
 	var line := get_caret_line()
 	var line_text := get_line(line)
+	var anchor := ScrollAnchor.new(self)  # keep the first visible line fixed across the multi-line insert
 	_suppress_text_signal = true
 	remove_text(line, 0, line, line_text.length())
 	set_caret_line(line)
 	set_caret_column(0)
 	insert_text_at_caret(block_text)
 	_suppress_text_signal = false
+	anchor.restore()
 	_refresh_mirror_ranges()
 	if document != null:
 		document.text = text
@@ -578,12 +582,14 @@ func _try_expand_var_value() -> bool:
 		return false
 	var new_line: String = result.line
 	var indent := new_line.substr(0, new_line.length() - new_line.strip_edges(true, false).length())
+	var anchor := ScrollAnchor.new(self)  # keep the first visible line fixed across the added line
 	_suppress_text_signal = true
 	remove_text(line, 0, line, line_text.length())
 	set_caret_line(line)
 	set_caret_column(0)
 	insert_text_at_caret(new_line + "\n" + indent)
 	_suppress_text_signal = false
+	anchor.restore()
 	if document != null:
 		document.text = text
 		document.is_modified = true
@@ -610,12 +616,14 @@ func _try_add_return_type() -> bool:
 		return false
 	var new_line := ReturnTypeSugar.with_void(line_text)
 	var indent := new_line.substr(0, new_line.length() - new_line.strip_edges(true, false).length())
+	var anchor := ScrollAnchor.new(self)  # keep the first visible line fixed across the added body line
 	_suppress_text_signal = true
 	remove_text(line, 0, line, line_text.length())
 	set_caret_line(line)
 	set_caret_column(0)
 	insert_text_at_caret(new_line + "\n" + indent + "\t")  # body is one level deeper than the header
 	_suppress_text_signal = false
+	anchor.restore()
 	if document != null:
 		document.text = text
 		document.is_modified = true

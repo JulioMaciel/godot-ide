@@ -17,6 +17,40 @@ when in doubt, `CLAUDE.md` reflects the current standing decision.
 
 ---
 
+## 2026-06-21 — keep the first visible line fixed when sugar adds lines (`ScrollAnchor`)
+
+**Symptom (user):** "on some occasions our sugar autocompletes move the panel's first and last lines —
+the edited line jumps to the last visible line and the scrollbar moves. I'd prefer the first visible
+line not to change; only the last one should move as lines are added."
+
+The line-adding sugar transforms in `ui/code_editor_view.gd` (`_try_expand_strenum`,
+`insert_trait_block`, `_try_expand_var_value`, `_try_add_return_type`) each do
+`remove_text` → `set_caret_*` → `insert_text_at_caret(<multi-line>)`. That multi-step mutation lets
+CodeEdit's own viewport adjust drift the top visible line (an intermediate `set_caret`/insert can
+re-scroll), so the edited region can end up dragged toward the bottom.
+
+**Fix — `features/scroll_anchor.gd` (`class_name ScrollAnchor`, SRP: scroll preservation only).**
+Constructed *before* the mutation, it captures the pre-edit visible range
+(`get_first_visible_line()` / `get_last_full_visible_line()`). `restore()` (called right after the
+suppressed mutation block) re-pins the top with `set_line_as_first_visible(_first)`, then — only if
+the post-edit caret fell past the captured bottom — nudges down the minimum with
+`set_line_as_last_visible(caret)` so the caret never hides. It decides purely from the *pre-edit*
+range + the post-edit caret line, never from scroll values read back after the edit (those update
+deferred and race a synchronous restore — confirmed in a headless probe: setting `scroll_vertical`
+and immediately reading `get_first_visible_line()` doesn't reflect the new value yet; and
+`set_line_as_last_visible` makes the target line *partially* visible, scrolling a sub-line amount,
+which `get_last_full_visible_line()` still excludes — hence index-based capture, not float reads).
+
+Net: editing inside the viewport keeps the top exactly fixed (scroll unchanged); editing on the
+bottom edge nudges the minimum (sub-line) to keep the caret visible — exactly "first line fixed, last
+line moves on lines added".
+
+**Tested** (`tests/unit/scroll_anchor_test.gd`, needs a real sized viewport — sets `tree.root.size`
++ the view's size and pumps frames): unit tests drive `ScrollAnchor` directly (scroll the view away,
+assert `restore()` re-pins / nudges), plus integration tests through the real var-value / return-type
+/ strenum Enter transforms assert the first visible line holds. Full suite green (461), parse clean,
+EXE rebuilt.
+
 ## 2026-06-21 — force explicit function return types + right-click return-type picker
 
 Every function should declare a concrete return type (the strict-typing rule). Two mechanisms,
