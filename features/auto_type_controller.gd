@@ -13,9 +13,17 @@ func _init(engine: CompletionEngine) -> void:
 
 func on_line_left(view: CodeEditorView, line_index: int) -> void:
 	if Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.AUTO_TYPE_BY_VALUE, true):
-		_rewrite.call_deferred(view, line_index)
+		# Defer by instance id, not the object itself: the view can be freed before this runs (its tab
+		# closed in the meantime — e.g. preview-tab replacement on a fast file switch). Passing a freed
+		# Object to a typed deferred parameter fails the call's argument conversion *before* the body
+		# runs ("Cannot convert argument 1 from Object to Object"), so an in-body validity check can't
+		# catch it; an int id resolved via `instance_from_id` (null when gone) can.
+		_rewrite.call_deferred(view.get_instance_id(), line_index)
 
-func _rewrite(view: CodeEditorView, line_index: int) -> void:
+func _rewrite(view_id: int, line_index: int) -> void:
+	var view := instance_from_id(view_id) as CodeEditorView
+	if view == null:
+		return  # the view was freed (its tab closed) between scheduling and now
 	if line_index < 0 or line_index >= view.get_line_count():
 		return
 	var line_text := view.get_line(line_index)

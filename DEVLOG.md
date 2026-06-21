@@ -1953,3 +1953,17 @@ _Note: this was purely a marking bug — the Mouse 4/5 plumbing from the prior e
 correct; it just had no history to act on. The rapid-open debug harness also surfaced a latent,
 pre-existing `auto_type_controller._rewrite` deferred-call error (a freed view reaching the deferred
 call) — unrelated to navigation; fixed in the next entry._
+
+## 2026-06-20 — Fix: `auto_type_controller._rewrite` errored on a view freed before its deferred call
+
+Surfaced by the navigation debug harness above (rapid programmatic open/close): `on_line_left` does
+`_rewrite.call_deferred(view, line_index)`, but the view can be freed before the deferred call runs
+(its tab closed in between — e.g. preview-tab replacement on a fast switch, or closing a tab right
+after the caret left a line). Passing a *freed* Object to a deferred call's typed
+`view: CodeEditorView` parameter fails the argument conversion **before** the function body executes
+("Cannot convert argument 1 from Object to Object"), so an in-body `is_instance_valid` guard can't
+catch it. Fix: defer by `view.get_instance_id()` (an int) and resolve it inside via
+`instance_from_id(id) as CodeEditorView`, which is null when the view is gone → clean no-op. New
+regression test `test_freed_view_before_deferred_rewrite_does_not_error` (frees the view between
+scheduling and the deferred fire; before the fix it logged the SCRIPT ERROR). Full suite (356) green;
+parse clean; EXE rebuilt.
