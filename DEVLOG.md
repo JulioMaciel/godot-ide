@@ -1903,3 +1903,53 @@ against the old code), plus 2 new cases in `shortcut_registry_test.gd` for mouse
 match + display. Full suite (347 cases) green; parse clean; EXE rebuilt. No default bindings
 changed — this only makes the capture box (and the underlying match/display plumbing) recognize
 Mouse 4/5; the user still rebinds Navigate Back/Forward to them manually via Settings.
+
+## 2026-06-20 — Fix: Navigate Back/Forward never recorded history (single-click preview browsing)
+
+User reported Navigate Back/Forward did nothing — via the default Alt+Left/Right, a custom binding,
+or Mouse 4/5. The pure `NavigationHistory` logic and all event delivery were actually fine; the bug
+was in the **shell's marking integration**.
+
+**Root cause.** `_mark_navigation_from` read the *outgoing* `EditorGroup.active_view` inside
+`_on_active_changed` to learn the location being left. But the IDE's primary browsing gesture is a
+**single click in the file tree = preview tab**, and `_open_preview` CLOSES (frees) the previous
+preview's view *before* the new document activates. So by the time `_on_active_changed` fired,
+`group.active_view` was already `null` → the mark was skipped every time → the back/forward stacks
+stayed empty → pressing the shortcut was a correct no-op on an empty history. (The earlier headless
+tests masked it: rapid `open()`s left the preview tabs promoted to permanent, so the outgoing view
+survived and marks landed — the bug only appears with real preview-replacement timing.)
+
+**How it was found.** GUI automation via OS keystroke injection (`SendKeys`) proved unsafe here —
+Windows focus-stealing prevention meant synthetic keys could land in *other* open apps, so that
+approach was abandoned. Instead the app drove **itself**: a temporary `_ready` hook (env-gated)
+opened files and pushed real `InputEventKey`/`InputEventMouseButton` through `Input.parse_input_event`
+in a **real window** (not headless — headless `DummyDisplayServer` doesn't route GUI focus/consumption
+faithfully). Debug logging to `_intel_debug.log` then showed `[nav] jump from … (can_back=false)` —
+delivery worked, history was empty — and `view_null=true` on every mark, pinpointing the freed-view
+read. All scaffolding was removed after root-causing.
+
+**Fix — new `features/navigation_tracker.gd` (`NavigationTracker`, SRP).** It wraps
+`NavigationHistory` and tracks its *own* "current location" (path + caret), updated via
+`on_activated(path, caret, suppress)` and `on_caret_moved(path, caret)` — so recording the leaving
+location no longer depends on a live view that preview-replacement may have freed. The shell now:
+- `_on_active_changed` → `_nav.on_activated(doc.path, caret, _restoring or _navigating_history)`
+  (doc-page tabs are skipped, so leaving one returns to the last real file);
+- `_on_view_caret_moved` → `_nav.on_caret_moved(...)` keeps the leaving caret exact even though
+  `_carets[path]` is erased when the preview tab closes (the tracker holds its own copy);
+- `_focus_location` same-file jump → `_nav.record_current()` (no active-change fires for a same-doc
+  jump); cross-file jumps are recorded automatically by the `on_activated` above;
+- `_jump_to_history(go_back: bool)` pops `_nav.back()`/`.forward()` and jumps, guarding
+  `_navigating_history` so the resulting active-change doesn't re-record the jump.
+`_mark_navigation_from` / the old `group.active_view`-based marking and the `NavigationHistory`
+instance on the shell are gone (the tracker owns it).
+
+**Verified** end-to-end in a real window through the genuine input pipeline: browse a→b→c by
+single-click preview, then Alt+Left → b, Alt+Left → a, Alt+Right → b (all confirmed via the debug
+log before the scaffolding was removed). New suite `tests/unit/navigation_tracker_test.gd` (8 cases;
+the regression guard is `test_records_leaving_location_across_a_switch` — records with no view
+reference at all). Full suite (355 cases) green; parse clean; EXE rebuilt.
+
+_Note: this was purely a marking bug — the Mouse 4/5 plumbing from the prior entry was already
+correct; it just had no history to act on. The rapid-open debug harness also surfaced a latent,
+pre-existing `auto_type_controller._rewrite` deferred-call error (a freed view reaching the deferred
+call) — unrelated to navigation; fixed in the next entry._
