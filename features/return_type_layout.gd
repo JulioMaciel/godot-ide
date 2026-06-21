@@ -158,6 +158,70 @@ static func rename_group(layout: Array, gi: int, name: String) -> Array:
 		out[gi][_K_GROUP] = name
 	return out
 
+## Moves one or more leaf tokens (groups in `from_paths` are ignored) to `to_path` (resolved against
+## the ORIGINAL layout) at drop `section` (-1 above, 0 on, 1 below). Tokens are unique across the
+## whole layout, so the destination is re-located **by value** after removal instead of shifting
+## indices. Dropping ON a group appends to it; dropping ON a bare leaf wraps both into a new group;
+## above/below reorders at whichever level (top or in-group) the target currently lives in.
+static func move_leaves(layout: Array, from_paths: Array, to_path: Array, section: int) -> Array:
+	var tokens := PackedStringArray()
+	for p: Variant in from_paths:
+		var v: Variant = _entry_at(layout, p)
+		if v is String and not tokens.has(v):
+			tokens.append(v)
+	if tokens.is_empty():
+		return layout
+	var dest: Variant = _entry_at(layout, to_path)
+	var out := layout.duplicate(true)
+	_remove_tokens(out, tokens)
+	if dest is Dictionary:
+		var gi := _find_group(out, group_name(dest))
+		if gi == -1:
+			out.append_array(tokens)
+		else:
+			out[gi][_K_ITEMS].append_array(tokens)
+	elif dest is String:
+		var found := _locate(out, dest)
+		if found.is_empty():
+			out.append_array(tokens)
+		elif section == 0:
+			if found.size() == 1:
+				var merged: Array = [out[found[0]]]
+				merged.append_array(tokens)
+				out[found[0]] = make_group("Group", merged)
+			else:
+				var items: Array = out[found[0]][_K_ITEMS]
+				items.append_array(tokens)
+		else:
+			if found.size() == 1:
+				var idx: int = found[0] + (1 if section == 1 else 0)
+				for k in tokens.size():
+					out.insert(idx + k, tokens[k])
+			else:
+				var items2: Array = out[found[0]][_K_ITEMS]
+				var idx2: int = found[1] + (1 if section == 1 else 0)
+				for k in tokens.size():
+					items2.insert(idx2 + k, tokens[k])
+	else:
+		out.append_array(tokens)
+	return out
+
+## Moves the top-level group at `from_i` to a new position relative to `to_path`'s entry (groups
+## don't nest, so a `to_path` reaching into a group, or pointing at itself, is a no-op).
+static func move_group(layout: Array, from_i: int, to_path: Array, section: int) -> Array:
+	if not _is_group_at(layout, from_i) or to_path.size() != 1 or to_path[0] == from_i:
+		return layout
+	var to_i: int = to_path[0]
+	if to_i < 0 or to_i >= layout.size():
+		return layout
+	var out := layout.duplicate(true)
+	var group: Variant = out[from_i]
+	out.remove_at(from_i)
+	var shifted_to: int = to_i - 1 if to_i > from_i else to_i
+	var insert_at: int = shifted_to + (1 if section == 1 else 0)
+	out.insert(clampi(insert_at, 0, out.size()), group)
+	return out
+
 ## The static tokens (void + builtins minus Variant + the three placeholders) not yet present in the
 ## layout — feeds the dialog's "Add type" menu.
 static func available_types(layout: Array) -> PackedStringArray:
@@ -191,6 +255,50 @@ static func _present(layout: Array) -> Dictionary:
 
 static func _is_group_at(layout: Array, i: int) -> bool:
 	return i >= 0 and i < layout.size() and layout[i] is Dictionary
+
+## The entry a path refers to (a leaf String or a group Dictionary), or null if out of range.
+static func _entry_at(layout: Array, path: Array) -> Variant:
+	if path.size() == 1 and path[0] >= 0 and path[0] < layout.size():
+		return layout[path[0]]
+	if path.size() == 2 and _is_group_at(layout, path[0]):
+		var items: Array = group_items(layout[path[0]])
+		if path[1] >= 0 and path[1] < items.size():
+			return items[path[1]]
+	return null
+
+## The path (by value) of the first leaf equal to `token`, top-level or nested — [i] or [gi, ii].
+static func _locate(layout: Array, token: String) -> Array:
+	for i in layout.size():
+		if layout[i] is String and layout[i] == token:
+			return [i]
+		elif layout[i] is Dictionary:
+			var items: Array = group_items(layout[i])
+			for j in items.size():
+				if items[j] == token:
+					return [i, j]
+	return []
+
+## The top-level index of the first group named `name`, or -1.
+static func _find_group(layout: Array, name: String) -> int:
+	for i in layout.size():
+		if layout[i] is Dictionary and group_name(layout[i]) == name:
+			return i
+	return -1
+
+## Removes every occurrence of each token, top-level or nested, mutating `layout` in place.
+static func _remove_tokens(layout: Array, tokens: PackedStringArray) -> void:
+	var i := layout.size() - 1
+	while i >= 0:
+		if layout[i] is String and tokens.has(layout[i]):
+			layout.remove_at(i)
+		elif layout[i] is Dictionary:
+			var items: Array = layout[i][_K_ITEMS]
+			var j := items.size() - 1
+			while j >= 0:
+				if tokens.has(items[j]):
+					items.remove_at(j)
+				j -= 1
+		i -= 1
 
 static func _swap(arr: Array, a: int, b: int) -> void:
 	if a >= 0 and a < arr.size() and b >= 0 and b < arr.size():

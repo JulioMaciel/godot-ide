@@ -10,7 +10,7 @@ const _COL := 0
 const _ICON_W := 14
 const _NEW_GROUP_ID := 1_000_000
 
-var _tree: Tree
+var _tree: ReturnTypeTree
 var _layout: Array = []
 var _add_menu: PopupMenu
 var _group_menu: PopupMenu
@@ -44,18 +44,21 @@ func _ready() -> void:
 	margin.add_child(box)
 
 	var hint := Label.new()
-	hint.text = "Reorder entries and gather types into groups (shown as submenus in the picker)."
+	hint.text = "Drag rows to reorder, or drop onto a type/group to gather them together — or use the toolbar."
 	hint.add_theme_color_override(&"font_color", ThemeProvider.FG_DIM)
 	hint.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(hint)
 
 	box.add_child(_build_toolbar())
 
-	_tree = Tree.new()
+	_tree = ReturnTypeTree.new()
 	_tree.hide_root = true
 	_tree.columns = 1
 	_tree.size_flags_vertical = Control.SIZE_EXPAND_FILL
+	_tree.select_mode = Tree.SELECT_MULTI
+	_tree.drop_mode_flags = Tree.DROP_MODE_ON_ITEM | Tree.DROP_MODE_INBETWEEN
 	_tree.item_edited.connect(_on_item_edited)  # inline group rename
+	_tree.rows_dropped.connect(_on_rows_dropped)
 	box.add_child(_tree)
 
 	box.add_child(_build_footer())
@@ -129,8 +132,13 @@ func _rebuild(select_path: Array = []) -> void:
 			gitem.set_editable(_COL, true)  # double-click / Rename → inline edit
 			gitem.set_metadata(_COL, [i])
 			var items := ReturnTypeLayout.group_items(entry)
+			var labels := PackedStringArray()
 			for j in items.size():
 				_decorate_leaf(_tree.create_item(gitem), items[j], [i, j])
+				labels.append(ReturnTypeLayout.display_label(items[j]))
+			# Visible even collapsed — answers "what's in this group" without expanding it.
+			gitem.set_tooltip_text(_COL,
+				", ".join(labels) if not labels.is_empty() else "(empty — drag a type here)")
 	if not select_path.is_empty():
 		_select_path(root, select_path)
 
@@ -200,6 +208,14 @@ func _on_reset() -> void:
 	ReturnTypeLayoutStore.reset()
 	_layout = ReturnTypeLayoutStore.current()
 	_rebuild()
+
+## Drag-and-drop reorder/grouping: a dragged single group repositions among top-level entries; any
+## other drag (one or more leaves) reorders or gathers via ReturnTypeLayout.move_leaves.
+func _on_rows_dropped(from_paths: Array, to_path: Array, section: int) -> void:
+	if from_paths.size() == 1 and from_paths[0].size() == 1 and _layout[from_paths[0][0]] is Dictionary:
+		_apply(ReturnTypeLayout.move_group(_layout, from_paths[0][0], to_path, section))
+	else:
+		_apply(ReturnTypeLayout.move_leaves(_layout, from_paths, to_path, section))
 
 func _on_item_edited() -> void:
 	var item := _tree.get_edited()

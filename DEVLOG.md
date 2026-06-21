@@ -17,6 +17,79 @@ when in doubt, `CLAUDE.md` reflects the current standing decision.
 
 ---
 
+## 2026-06-21 — drag-and-drop reorder/grouping for the return-type list editor
+
+Follow-up to the customizable return-type picker (below): "refine the UI, enable drag and drop to
+reorg position and allow drop multiple types into a group, besides showing the types of each group."
+
+- **`ui/return_type_tree.gd` (new, `ReturnTypeTree extends Tree`).** Godot's `Tree` has no drop
+  signals, so this overrides the `Control` drag virtuals directly. Both virtuals are split into a
+  thin engine-facing wrapper plus a pure, directly-testable method: `_get_drag_data` /
+  `_collect_drag_paths` (gathers every multi-selected row's metadata path, falling back to the row
+  under the cursor if nothing is selected), and `_can_drop_data`/`_drop_data` / `_can_drop_at`/
+  `_drop_at`. Two independent reasons forced the split, both hit while writing the headless test:
+  `get_item_at_position`/`get_drop_section_at_position` are position-derived and unreliable headless
+  (the existing `CLAUDE.md` drag-and-drop gotcha, now extended to `Tree`); and `set_drag_preview()`
+  — called from `_get_drag_data` to show `"N types"` while dragging — asserts
+  `gui_is_dragging()` and throws an engine `ERROR:` to stderr if invoked outside a real,
+  engine-initiated drag (the test runner can't catch it — it's not a GDScript error — so it only
+  surfaces by scanning stderr, exactly the discipline `CLAUDE.md` already calls for). Tests therefore
+  drive `_collect_drag_paths`/`_can_drop_at`/`_drop_at` directly and never touch `_get_drag_data`'s
+  preview path. A single `rows_dropped(from_paths, to_path, section)` signal carries the drop result
+  up to the dialog.
+- **Model — `ReturnTypeLayout.move_leaves`/`move_group` (pure, new).** Drag targets are resolved
+  **by value, not by index**: tokens are unique across the whole layout (an existing invariant — see
+  `add_type`/`available_types`), so after removing the dragged leaves from a working copy, the drop
+  target is re-located by its token/group-name rather than shifting stale indices through the
+  removal (sidesteps the index-arithmetic bugs that approach invites with multiple simultaneous
+  removals). `move_leaves(layout, from_paths, to_path, section)`: drop **on** a group appends to it;
+  drop **on** a bare leaf wraps both into a brand-new group (drag type A onto type B → a group
+  containing `[B, A]`); drop **on** a leaf already nested in a group joins that group; above/below
+  (`section` -1/1) reorders in place at whichever level the target lives. Multiple simultaneously
+  selected leaves move together, in selection order. Entries that resolve to a *group* in
+  `from_paths` are silently ignored by `move_leaves` (groups don't merge into other groups — no
+  nesting). `move_group(layout, from_i, to_path, section)` is separate and simpler: since exactly one
+  removal happens at a known index, the destination index just shifts by one (no value-lookup
+  needed); a `to_path` reaching into a group, or pointing at the dragged group itself, is a no-op.
+- **Dialog wiring (`ui/return_type_list_dialog.gd`).** `_tree` is now a `ReturnTypeTree` with
+  `select_mode = SELECT_MULTI` and `drop_mode_flags = DROP_MODE_ON_ITEM | DROP_MODE_INBETWEEN`;
+  `_on_rows_dropped` picks `move_group` when the sole dragged row is a group, else `move_leaves`.
+  Each group row's `_rebuild` pass now also sets a tooltip listing its contained types' display
+  labels (`"(empty — drag a type here)"` when empty) — visible without expanding the row, on top of
+  the children that are already shown expanded. Hint label updated to mention dragging.
+
+**Tests:** extended `tests/unit/return_type_layout_test.gd` with `move_leaves`/`move_group` cases
+(top-level reorder above/below, drop-onto-group, drop-onto-leaf merge, multi-select-into-group,
+drop-onto-nested-leaf, in-group reorder, group-source ignored, group reposition, no-op when the
+target is inside a group or is the dragged group itself). New
+`tests/unit/return_type_tree_test.gd` (`node_test_case`) drives `_collect_drag_paths` and
+`_can_drop_at`/`_drop_at` directly (hand-built `TreeItem`s + `TreeItem.select()`) — never
+`_get_drag_data`/`_drop_data` themselves, for the two headless caveats above. Full suite 492/492
+green; parse clean; EXE rebuilt.
+
+## 2026-06-21 — fix: return-type list editor toolbar/footer pushed off-screen
+
+**Symptom (user, via screenshot):** the "Customize return-type list" dialog showed only the
+scrollable type list — no toolbar buttons above it, no Reset/Close row below.
+
+**Root cause:** `ReturnTypeListDialog` (`ui/return_type_list_dialog.gd`) had `wrap_controls = true`.
+A `Window` with that set sizes itself to its content's *combined minimum size* — the `Tree` plus the
+flow-laid toolbar made that minimum taller than the screen, and centering then pushed the toolbar
+(top) and footer (bottom) outside the visible area, leaving only the `Tree`'s middle section on
+screen. This is the same `wrap_controls` trap already documented in `CLAUDE.md` from the
+`ColorPickerDialog` incident — recognized purely from the screenshot's symptom shape (only the middle
+content visible) without needing to run the app.
+
+**Fix:** `wrap_controls = false` + an explicit size in `open()` clamped to
+`get_tree().root.size` (`popup_centered(Vector2i(mini(460, w-60), mini(580, h-60)))`); the `Tree`'s
+own internal scrolling absorbs a long list instead of growing the window.
+
+**Tested:** new `tests/unit/return_type_list_dialog_test.gd` (`node_test_case`) mounts the dialog and
+asserts `wrap_controls` is false and that it actually built a `Tree` plus more than 4 `Button`s — a
+regression guard against the same trap recurring silently. Full suite 476/476 green; EXE rebuilt.
+
+---
+
 ## 2026-06-21 — keep the first visible line fixed when sugar adds lines (`ScrollAnchor`)
 
 **Symptom (user):** "on some occasions our sugar autocompletes move the panel's first and last lines —
