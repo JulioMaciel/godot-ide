@@ -112,6 +112,27 @@ func test_argument_completion_skips_non_stringname_param() -> void:
 	assert_false("Enums.Quality.Rare" in _texts(_engine.complete(doc, 3, 7)))
 
 
+func test_argument_completion_for_receiver_method() -> void:
+	# Binding resolves through a receiver's type up to the method's project source.
+	var enums := "class_name Enums\n\nclass Quality:\n\tconst Rare: StringName = &\"quality_rare\""
+	var player := "class_name Player\nextends Node\nfunc set_quality(quality: StringName) -> void:\n\tpass"
+	_engine.refresh_file("res://enums.gd", enums)
+	_engine.refresh_file("res://player.gd", player)
+	_engine.set_text_provider(func(p: String) -> String:
+		if p == "res://enums.gd": return enums
+		if p == "res://player.gd": return player
+		return "")
+	var doc := "func use():\n\tvar p := Player.new()\n\tp.set_quality("
+	assert_has(_texts(_engine.complete(doc, 2, 15)), "Enums.Quality.Rare")
+
+
+func test_argument_completion_at_second_argument() -> void:
+	_with_enums()
+	# arg_index 1 (after the comma) binds to the second parameter `quality`.
+	var doc := "func apply(count: int, quality: StringName) -> void:\n\tpass\nfunc use():\n\tapply(1, "
+	assert_has(_texts(_engine.complete(doc, 3, 10)), "Enums.Quality.Rare")
+
+
 func test_locate_definition_inner_strenum_member() -> void:
 	# F12 on `Rare` in `Enums.Quality.Rare` resolves to the inner const's line in the container file.
 	var enums := "class_name Enums\n\nclass Quality:\n\tconst Rare: StringName = &\"quality_rare\"\n\tconst Epic: StringName = &\"quality_epic\""

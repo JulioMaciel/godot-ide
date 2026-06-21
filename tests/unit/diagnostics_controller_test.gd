@@ -63,3 +63,22 @@ func test_request_lint_applies_after_debounce() -> void:
 	assert_empty(_ctrl.diagnostics_for(P))  # debounced — nothing yet
 	_ctrl._lint_timer.timeout.emit()        # simulate the debounce elapsing
 	assert_size(_ctrl.diagnostics_for(P), 1)
+
+
+func test_strenum_validator_surfaces_and_clears_via_controller() -> void:
+	var engine := CompletionEngine.new()
+	var enums := "class_name Enums\n\nclass Quality:\n\tconst Rare: StringName = &\"quality_rare\"\n\nclass Speed:\n\tconst Fast: StringName = &\"speed_fast\""
+	engine.refresh_file("res://enums.gd", enums)
+	engine.set_text_provider(func(p: String) -> String: return enums if p == "res://enums.gd" else "")
+	_ctrl.set_strenum_engine(engine)
+	# A wrong-enum argument is surfaced through the controller's merged diagnostics.
+	_ctrl.lint_now(P, "func apply(quality: StringName) -> void:\n\tpass\nfunc use():\n\tapply(Enums.Speed.Fast)")
+	var found := false
+	for diag in _ctrl.diagnostics_for(P):
+		if diag.severity == Diagnostic.Severity.WARNING and diag.message.contains("Enums.Quality"):
+			found = true
+	assert_true(found)
+	# Re-linting a correct argument clears the strenum warning.
+	_ctrl.lint_now(P, "func apply(quality: StringName) -> void:\n\tpass\nfunc use():\n\tapply(Enums.Quality.Rare)")
+	for diag in _ctrl.diagnostics_for(P):
+		assert_false(diag.message.contains("expects a"))
