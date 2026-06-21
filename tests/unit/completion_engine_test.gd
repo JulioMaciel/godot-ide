@@ -110,3 +110,20 @@ func test_argument_completion_skips_non_stringname_param() -> void:
 	_with_enums()
 	var doc := "func apply(quality: int) -> void:\n\tpass\nfunc use():\n\tapply("
 	assert_false("Enums.Quality.Rare" in _texts(_engine.complete(doc, 3, 7)))
+
+
+func test_locate_definition_inner_strenum_member() -> void:
+	# F12 on `Rare` in `Enums.Quality.Rare` resolves to the inner const's line in the container file.
+	var enums := "class_name Enums\n\nclass Quality:\n\tconst Rare: StringName = &\"quality_rare\"\n\tconst Epic: StringName = &\"quality_epic\""
+	_engine.refresh_file("res://enums.gd", enums)
+	_engine.set_text_provider(func(p: String) -> String: return enums if p == "res://enums.gd" else "")
+	var doc := "var q := Enums.Quality.Rare"
+	var loc := _engine.locate_definition(doc, "res://doc.gd", 0, 24)  # caret on "Rare"
+	assert_eq(loc.path, "res://enums.gd")
+	assert_eq(loc.line, 3)
+
+
+func test_strenum_highlight_names_includes_inner_leaves() -> void:
+	_with_enums()
+	# The inner enum leaf gets the strenum colour like a top-level holder name.
+	assert_has(_engine.strenum_highlight_names(), "Quality")

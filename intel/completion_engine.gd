@@ -55,6 +55,17 @@ func project_class_names() -> PackedStringArray:
 func strenum_class_names() -> PackedStringArray:
 	return _project_index.strenum_names()
 
+## Names that get the dedicated string-enum colour in the editor: top-level holder class names plus
+## the leaf names of inner-class holders (`Enums.Quality` → `Quality`). Whole-word keyword colouring
+## can't see the container, so the leaf is coloured — same behaviour/limitation as a top-level holder.
+func strenum_highlight_names() -> PackedStringArray:
+	var names := _project_index.strenum_names()
+	for qualified in _project_index.inner_strenum_names():
+		var leaf := _leaf_of(qualified)
+		if not (leaf in names):
+			names.append(leaf)
+	return names
+
 ## The project `class_name` declared in `path`, or "" when the file declares none.
 func class_name_at_path(path: String) -> String:
 	return _project_index.class_name_of_path(path)
@@ -141,7 +152,7 @@ func locate_definition(text: String, current_path: String, line: int, column: in
 	var start := caret - _ident_start_offset(line_text, caret)
 	var before := line_text.substr(0, start).rstrip(" \t")
 	if before.ends_with("."):
-		var receiver := before.substr(0, before.length() - 1).strip_edges()
+		var receiver := _chain_expression(before)  # trailing chain only (ignores `var x := ` etc.)
 		if receiver == "self":
 			var self_line := _decl_line(text, word)
 			return {path = current_path, line = self_line} if self_line >= 0 else _locate_member(_self_base(text), word)
@@ -158,6 +169,8 @@ func locate_definition(text: String, current_path: String, line: int, column: in
 
 ## Walks a user type and its bases for the source file that declares `member`.
 func _locate_member(type_name: String, member: String) -> Dictionary:
+	if type_name.contains("."):
+		return _locate_inner_member(type_name, member)
 	var current := type_name
 	var visited: Dictionary[String, bool] = {}
 	while not current.is_empty() and not visited.has(current):
@@ -173,6 +186,17 @@ func _locate_member(type_name: String, member: String) -> Dictionary:
 		if current.is_empty():
 			current = _IMPLICIT_BASE
 	return {}
+
+## Locates a member of an inner-class string-enum ("Container.Inner") within the container's file.
+func _locate_inner_member(qualified: String, member: String) -> Dictionary:
+	var parts := qualified.split(".")
+	if parts.size() != 2:
+		return {}
+	var path := _project_index.path_of(parts[0])
+	if path.is_empty():
+		return {}
+	var line := DocumentScanner.inner_member_line(_source_text(path), parts[1], member)
+	return {path = path, line = line} if line >= 0 else {}
 
 # --- Native (engine) documentation target -----------------------------------
 
@@ -193,7 +217,7 @@ func native_symbol_at(text: String, _current_path: String, line: int, column: in
 	var start := caret - _ident_start_offset(line_text, caret)
 	var before := line_text.substr(0, start).rstrip(" \t")
 	if before.ends_with("."):
-		var receiver := before.substr(0, before.length() - 1).strip_edges()
+		var receiver := _chain_expression(before)  # trailing chain only (ignores `var x := ` etc.)
 		var receiver_type := _self_base(text) if receiver == "self" else _expression_type(text, receiver)
 		var doc_type := receiver_type if DocXmlSource.has(receiver_type) else _native_ancestor(receiver_type)
 		if doc_type.is_empty():

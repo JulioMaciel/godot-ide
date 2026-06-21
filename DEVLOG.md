@@ -45,8 +45,19 @@ still runs without the IDE.
 - `CompletionEngine._collect_members`: a dotted type resolves as native `enum` first, else as an
   inner-class strenum (`_inner_strenum_members`); `_collect_members` now reads `top_level_symbols` and
   qualifies inner `ENUM`/`CLASS` items so `Enums.` → `Quality` and `Enums.Quality.` → `Rare/Epic`.
-  Auto-type-by-value follows the 3-part chain for free. (Deferred: F12 onto an inner member; colouring
-  inner enums like top-level strenums.)
+  Auto-type-by-value follows the 3-part chain for free.
+
+**4. F12 + colouring for inner enums** (the "full pack", commit below).
+- F12 on an inner member: `CompletionEngine._locate_member` now routes a dotted `Container.Inner` type
+  to `_locate_inner_member`, which finds the const's line via `DocumentScanner.inner_member_line`
+  (scoped to the inner class body, so a member name reused across inner classes resolves correctly).
+- Colouring: `strenum_highlight_names()` adds inner-enum **leaf** names (`Enums.Quality` → `Quality`)
+  to the highlighter's strenum keyword colours (whole-word colouring can't see the container — same
+  behaviour/limitation as a top-level holder); `editor_shell._make_highlighter` uses it.
+- Bonus fix: both `locate_definition` and `native_symbol_at` extracted the receiver as `before` minus
+  the trailing dot, which broke on any line with a prefix (`var q := Enums.Quality.|Rare` → receiver
+  `var q := Enums.Quality`). Now they use `_chain_expression(before)` to take only the trailing chain,
+  so member-access F12/hover works on assignment and argument lines too (regression test added).
 
 **2. Parameter binding → call-argument autocomplete** (commit `142af75`).
 - `DocumentScanner.func_params` (depth-aware split via `_split_top_level`, names + outer types) and

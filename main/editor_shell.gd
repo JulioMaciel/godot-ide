@@ -830,7 +830,7 @@ func _reindex_project() -> void:
 ## Builds a GDScript highlighter for `text`, bundling project class names + trait names so the
 ## factory can colour user types/traits (through SyntaxColors, honouring user colour overrides).
 func _make_highlighter(text: String) -> CodeHighlighter:
-	return GdScriptHighlighterFactory.create(text, _engine.project_class_names(), _trait_names(), _engine.strenum_class_names())
+	return GdScriptHighlighterFactory.create(text, _engine.project_class_names(), _trait_names(), _engine.strenum_highlight_names())
 
 func _trait_names() -> PackedStringArray:
 	return _trait.trait_names() if _trait != null else PackedStringArray()

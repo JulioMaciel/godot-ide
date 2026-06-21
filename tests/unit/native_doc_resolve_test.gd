@@ -23,6 +23,13 @@ func test_member_access_resolves_to_declaring_class() -> void:
 	assert_eq(target.get("member", ""), "position")
 
 
+func test_member_access_on_assignment_line() -> void:
+	# Receiver is the trailing chain `s`, not the whole `var t := s` prefix.
+	var target := _engine.native_symbol_at("var s: Sprite2D\nvar t := s.texture", "", 1, 13)
+	assert_eq(target.get("cls", ""), "Sprite2D")
+	assert_eq(target.get("member", ""), "texture")
+
+
 func test_builtin_member_access() -> void:
 	var target := _engine.native_symbol_at("var s: String\ns.capitalize", "", 1, 6)
 	assert_eq(target.get("cls", ""), "String")

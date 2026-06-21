@@ -92,3 +92,11 @@ func test_strenum_hint_reads_doccomment() -> void:
 	var text := "## @strenum mode: Enums.Quality\nfunc apply(mode: StringName) -> void:\n\tpass"
 	assert_eq(DocumentScanner.strenum_hint(text, "apply", "mode"), "Enums.Quality")
 	assert_eq(DocumentScanner.strenum_hint(text, "apply", "other"), "")  # param not hinted
+
+
+func test_inner_member_line_scoped_to_inner_class() -> void:
+	# Both inner classes declare `Rare`; each must resolve to its own line.
+	var text := "class_name Enums\n\nclass Quality:\n\tconst Rare: StringName = &\"quality_rare\"\n\nclass Speed:\n\tconst Rare: StringName = &\"speed_rare\""
+	assert_eq(DocumentScanner.inner_member_line(text, "Quality", "Rare"), 3)
+	assert_eq(DocumentScanner.inner_member_line(text, "Speed", "Rare"), 6)
+	assert_eq(DocumentScanner.inner_member_line(text, "Quality", "Nope"), -1)

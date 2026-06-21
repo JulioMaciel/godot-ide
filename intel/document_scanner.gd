@@ -128,6 +128,28 @@ static func inner_class_body(text: String, name: String) -> String:
 static func inner_class_members(text: String, name: String) -> Array[CompletionItem]:
 	return local_symbols(inner_class_body(text, name))
 
+## Absolute line index of `member`'s declaration inside inner class `inner_name`, or -1. Scoped to
+## the inner class body, so a member name reused in another inner class resolves to the right one.
+static func inner_member_line(text: String, inner_name: String, member: String) -> int:
+	var header := RegEx.create_from_string("^(\\s*)class\\s+" + inner_name + "\\s*:")
+	var decl := RegEx.create_from_string("^\\s*(?:@\\w+(?:\\([^)]*\\))?\\s+)*(?:static\\s+)?(?:var|const|func|signal|enum)\\s+" + member + "\\b")
+	var class_indent := -1
+	var lines := text.split("\n")
+	for i in lines.size():
+		var line: String = lines[i]
+		if class_indent == -1:
+			var hm := header.search(line)
+			if hm != null:
+				class_indent = hm.get_string(1).length()
+			continue
+		if line.strip_edges().is_empty():
+			continue
+		if _indent_len(line) <= class_indent:
+			break  # left the inner class body
+		if decl.search(line) != null:
+			return i
+	return -1
+
 static func _indent_len(line: String) -> int:
 	var n := 0
 	while n < line.length() and (line[n] == "\t" or line[n] == " "):
