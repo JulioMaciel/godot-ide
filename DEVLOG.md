@@ -2010,3 +2010,40 @@ cases that would have caught the original miss. Full suite (357) green; parse cl
 _The user has bound Navigate Back/Forward to Mouse 4/5 via the (now-working) Settings capture box —
 confirmed in their `settings.cfg` and left untouched. Those triggers reach `_input` and dispatch
 correctly; the only thing that had been missing was the history for them to act on._
+
+## 2026-06-20 — Navigate Back/Forward: index-based history (fixes ping-pong + confirms global)
+
+User reported two remaining defects: pressing Back twice **ping-ponged** (oscillated between two
+positions instead of walking older), and it felt like each panel had its own history. Root cause of
+the ping-pong was the *algorithm*: `NavigationHistory` was two stacks where `back()` popped one and
+pushed the *current* location onto the other. Combined with the jump's landing cursor events being
+re-recorded, repeated Back bounced. The "per-panel" feel was a symptom of the same corruption (there
+was always a single shared tracker).
+
+**`NavigationHistory` rewritten as the standard browser model**: one `Array[FocusPoint]` + a current
+`_index`. `push(path, caret)` truncates forward history beyond the index, appends, points the index
+at it. `back()`/`forward()` only **move the index** (no re-pushing), so Back, Back deterministically
+visits older entries — ping-pong is structurally impossible. `current()` exposes the indexed entry;
+`clear()` resets.
+
+**`NavigationTracker` adapted**: it still detects jumps (different file/panel, or same-file move of
+>= 10 lines) and feeds one global history from every panel's cursor events, but now **dedups against
+the current entry** — a note that lands on `current()` (a Back/Forward jump settling, or re-reporting
+the same spot) does NOT push, so the landing can't fork the timeline. `back()/forward()` also sync
+the tracker's "last cursor" to the result so a follow-up small move isn't misread as a new jump.
+Added `reset_to(path, caret)` (used after session restore to seed a single clean entry instead of a
+back-trail through the reopened tabs) and `record(path, caret)` (explicit F12/search origin+target).
+
+**Shell**: `_focus_location` now records origin then destination as two entries (suppressing the
+jump's intermediate cursor noise); `_restore_session` calls `reset_to` with the restored active
+location; `_jump_to_history` unchanged in shape (suppress around the jump; the dedup is the real
+backstop against deferred caret events escaping the suppression window).
+
+**Verified** end-to-end in a real window through the genuine pipeline (self-driving hook, removed):
+- repeated Back: browse a→b→c, Back→b, Back→a (not ping-pong to c), Forward→b. ✓
+- cross-panel: file a in panel 1, b in panel 2; focus panel 1 then Back → focuses b in panel 2. ✓
+
+Tests rewritten as behaviour specs: `navigation_history_test` gains
+`test_repeated_back_walks_strictly_older` and forward-truncation/cap cases; `navigation_tracker_test`
+gains `test_repeated_back_walks_older_not_pingpong` and `test_landing_note_does_not_fork_history`
+(both fail against the old two-stack design). Full suite (359) green; parse clean; EXE rebuilt.

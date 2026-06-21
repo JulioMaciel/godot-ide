@@ -1152,6 +1152,13 @@ func _restore_session() -> void:
 	if _tree.has_path(active):
 		_focus_path(active)
 	_nav.set_suppressed(false)
+	# Seed the navigation history with just the restored active location — restoring tabs is not a
+	# trail of navigations the user should be able to Back through.
+	var av := _active_group.active_view
+	if av != null and av.document != null and not _is_doc_path(av.document.path):
+		_nav.reset_to(av.document.path, Vector2i(av.get_caret_line(), av.get_caret_column()))
+	else:
+		_nav.reset_to("", Vector2i.ZERO)
 
 ## Rebuilds one layout node into `group`: a split node splits `group` and recurses; a leaf opens its
 ## files (in tab order) into `group` and restores its active tab.
@@ -1572,22 +1579,28 @@ func _write_file(path: String, text: String) -> void:
 
 ## Opens (or focuses) `path` and places the caret at `line` (used by F12 + project search + problems).
 func _focus_location(path: String, line: int) -> void:
-	# Explicit navigation — always record the pre-jump location (so it's undoable even over a short
-	# same-file hop), then suppress so landing the caret doesn't also record the destination.
-	_nav.record_current()
+	# Explicit navigation: record the origin (where the jump was triggered) and the destination as two
+	# history entries, suppressing the noisy intermediate cursor events of the jump itself.
+	var origin := _active_group.active_view
+	if origin != null and origin.document != null and not _is_doc_path(origin.document.path):
+		_nav.record(origin.document.path, Vector2i(origin.get_caret_line(), origin.get_caret_column()))
 	_nav.set_suppressed(true)
 	if not _tree.has_path(path):
 		_open_new_tab(path)
 	else:
 		_focus_path(path)
 	var view := _view_anywhere(path)
+	var landed := line
 	if view != null:
-		view.set_caret_line(clampi(line, 0, maxi(0, view.get_line_count() - 1)))
+		landed = clampi(line, 0, maxi(0, view.get_line_count() - 1))
+		view.set_caret_line(landed)
 		view.set_caret_column(0)
 		view.center_viewport_to_caret()
 		view.grab_focus()
 		DebugLog.line("[focus] %s:%d" % [path, line])
 	_nav.set_suppressed(false)
+	if not _is_doc_path(path):
+		_nav.record(path, Vector2i(landed, 0))
 
 ## Navigate Back/Forward: pops the tracker's history in `go_back`'s direction (it pushes the current
 ## location onto the opposite stack) and jumps to the result — focusing whichever panel holds the

@@ -1,94 +1,125 @@
 extends "res://tests/framework/test_case.gd"
-## Covers NavigationTracker — the VSCode/Rider navigation model. These tests encode the BEHAVIOUR the
-## feature is meant to have (not just whatever the implementation does), so the two reported gaps
-## can't regress: (1) significant SAME-FILE caret jumps must be recorded, not only tab switches;
-## (2) switching focus to a different file/panel must be recorded. `note()` is fed from every cursor
-## event of whichever view is focused in any panel, so a different path = a different file OR panel.
+## Covers NavigationTracker — the VSCode/Rider navigation model over an index-based history. These
+## tests encode the BEHAVIOUR (not the implementation), so the reported gaps can't regress:
+##  - significant SAME-FILE caret jumps are recorded (not only tab switches);
+##  - switching file/panel (a different path) is recorded — one global timeline, not per-panel;
+##  - repeated Back walks strictly OLDER (no ping-pong), even with the landing notes the shell feeds
+##    back after each jump.
 
-func _tracker() -> NavigationTracker:
+func _t() -> NavigationTracker:
 	return NavigationTracker.new()
 
 
-func test_no_history_from_a_single_location() -> void:
-	var nav := _tracker()
-	nav.note("res://a.gd", Vector2i(3, 0))
+func test_single_location_has_no_back() -> void:
+	var nav := _t()
+	nav.note("a.gd", Vector2i(3, 0))
 	assert_false(nav.can_go_back())
 
 
-## Gap #1: a large same-file caret jump (>= threshold lines) records the spot jumped FROM.
-func test_large_same_file_jump_records_origin() -> void:
-	var nav := _tracker()
-	nav.note("res://a.gd", Vector2i(5, 0))
-	nav.note("res://a.gd", Vector2i(5 + NavigationTracker.JUMP_LINE_THRESHOLD, 0))  # jump down
+## Gap #1: a large same-file caret jump records, so Back returns to the origin line.
+func test_large_same_file_jump_is_recorded() -> void:
+	var nav := _t()
+	nav.note("a.gd", Vector2i(5, 0))
+	nav.note("a.gd", Vector2i(5 + NavigationTracker.JUMP_LINE_THRESHOLD, 0))
 	assert_true(nav.can_go_back())
 	assert_eq(nav.back().caret, Vector2i(5, 0))
 
 
-## Small line-by-line moves (typing, arrowing) must NOT create history noise.
 func test_small_same_file_moves_do_not_record() -> void:
-	var nav := _tracker()
-	nav.note("res://a.gd", Vector2i(0, 0))
-	for i in range(1, NavigationTracker.JUMP_LINE_THRESHOLD):  # each step < threshold from the last
-		nav.note("res://a.gd", Vector2i(i, 0))
+	var nav := _t()
+	nav.note("a.gd", Vector2i(0, 0))
+	for i in range(1, NavigationTracker.JUMP_LINE_THRESHOLD):
+		nav.note("a.gd", Vector2i(i, 0))
 	assert_false(nav.can_go_back())
 
 
-## A series of small moves that *accumulate* past the threshold still doesn't record (the jump is
-## measured against the immediately-previous position, not a distant anchor) — matches VSCode.
-func test_accumulated_small_moves_do_not_record() -> void:
-	var nav := _tracker()
-	for i in 40:
-		nav.note("res://a.gd", Vector2i(i, 0))  # 40 single-line steps
+## Gap #2: different file/panel always records (one shared timeline across panels).
+func test_switching_file_or_panel_records() -> void:
+	var nav := _t()
+	nav.note("a.gd", Vector2i(2, 0))
+	nav.note("b.gd", Vector2i(9, 0))  # different file / panel
+	assert_eq(nav.back().path, "a.gd")
+
+
+## THE regression: Back, Back must reach progressively older entries — never ping-pong. Mirrors how
+## the shell drives it: after each Back it re-notes the landed location (the suppressed jump's caret).
+func test_repeated_back_walks_older_not_pingpong() -> void:
+	var nav := _t()
+	nav.note("a.gd", Vector2i.ZERO)
+	nav.note("b.gd", Vector2i.ZERO)
+	nav.note("c.gd", Vector2i.ZERO)
+	nav.note("d.gd", Vector2i.ZERO)  # at d; timeline a,b,c,d
+
+	var p1 := nav.back()
+	assert_eq(p1.path, "c.gd")
+	nav.note("c.gd", Vector2i.ZERO)  # landing note must NOT fork history
+
+	var p2 := nav.back()
+	assert_eq(p2.path, "b.gd", "second Back must go OLDER (to b), not ping-pong back to c/d")
+	nav.note("b.gd", Vector2i.ZERO)
+
+	var p3 := nav.back()
+	assert_eq(p3.path, "a.gd")
 	assert_false(nav.can_go_back())
 
 
-## Gap #2: moving to a different file/panel (different path) always records, regardless of distance.
-func test_switching_file_or_panel_records_origin() -> void:
-	var nav := _tracker()
-	nav.note("res://a.gd", Vector2i(2, 1))
-	nav.note("res://b.gd", Vector2i(0, 0))  # different file / panel
-	assert_true(nav.can_go_back())
-	var point := nav.back()
-	assert_eq(point.path, "res://a.gd")
-	assert_eq(point.caret, Vector2i(2, 1))
+func test_back_then_forward_round_trips() -> void:
+	var nav := _t()
+	for p in ["a.gd", "b.gd", "c.gd"]:
+		nav.note(p, Vector2i.ZERO)
+	nav.note(nav.back().path, Vector2i.ZERO)  # -> b (+ landing note)
+	nav.note(nav.back().path, Vector2i.ZERO)  # -> a
+	assert_eq(nav.forward().path, "b.gd")
+	assert_eq(nav.forward().path, "c.gd")
 
 
-func test_back_then_forward_round_trips_a_same_file_jump() -> void:
-	var nav := _tracker()
-	nav.note("res://a.gd", Vector2i(1, 0))
-	nav.note("res://a.gd", Vector2i(50, 0))  # jump
-	var back_point := nav.back()
-	assert_eq(back_point.caret, Vector2i(1, 0))
-	# The jump back re-notes line 1 under suppression (mirrors the shell during a Back jump).
+## A landing note after Back is deduped against the current entry — it must not create a new entry.
+func test_landing_note_does_not_fork_history() -> void:
+	var nav := _t()
+	nav.note("a.gd", Vector2i.ZERO)
+	nav.note("b.gd", Vector2i.ZERO)
+	nav.note("c.gd", Vector2i.ZERO)
+	var p := nav.back()  # -> b
+	assert_eq(p.path, "b.gd")
+	nav.note("b.gd", Vector2i.ZERO)  # landing
+	assert_true(nav.can_go_forward(), "forward to c must survive the landing note")
+	assert_eq(nav.forward().path, "c.gd")
+
+
+## A genuine new jump after Back truncates the forward history (like a browser).
+func test_new_jump_after_back_truncates_forward() -> void:
+	var nav := _t()
+	for p in ["a.gd", "b.gd", "c.gd"]:
+		nav.note(p, Vector2i.ZERO)
+	nav.note(nav.back().path, Vector2i.ZERO)  # -> b
+	nav.note("e.gd", Vector2i.ZERO)           # new navigation
+	assert_false(nav.can_go_forward())
+	assert_eq(nav.back().path, "b.gd")
+
+
+func test_suppressed_notes_do_not_record() -> void:
+	var nav := _t()
+	nav.note("a.gd", Vector2i.ZERO)
 	nav.set_suppressed(true)
-	nav.note("res://a.gd", Vector2i(1, 0))
-	nav.set_suppressed(false)
-	var fwd := nav.forward()
-	assert_eq(fwd.caret, Vector2i(50, 0))
-
-
-func test_suppressed_notes_update_current_without_recording() -> void:
-	var nav := _tracker()
-	nav.note("res://a.gd", Vector2i(0, 0))
-	nav.set_suppressed(true)
-	nav.note("res://b.gd", Vector2i(99, 0))  # a big cross-file move, but suppressed
+	nav.note("b.gd", Vector2i(99, 0))
 	nav.set_suppressed(false)
 	assert_false(nav.can_go_back())
-	# ...and "current" moved to b, so the next real jump records FROM b, not a.
-	nav.note("res://c.gd", Vector2i(0, 0))
-	assert_eq(nav.back().path, "res://b.gd")
 
 
-func test_record_current_forces_a_short_hop_to_be_recorded() -> void:
-	var nav := _tracker()
-	nav.note("res://a.gd", Vector2i(5, 0))
-	nav.record_current()  # explicit nav (F12) — record even though no jump-distance move happened
-	assert_true(nav.can_go_back())
+func test_record_forces_a_short_hop() -> void:
+	var nav := _t()
+	nav.note("a.gd", Vector2i(5, 0))
+	nav.record("a.gd", Vector2i(7, 0))  # explicit nav, only 2 lines — still recorded
 	assert_eq(nav.back().caret, Vector2i(5, 0))
 
 
-func test_empty_path_is_ignored() -> void:
-	var nav := _tracker()
-	nav.note("", Vector2i.ZERO)  # e.g. a doc-page tab the shell maps to ""
-	nav.note("res://a.gd", Vector2i(0, 0))
+func test_reset_to_replaces_history_with_one_entry() -> void:
+	var nav := _t()
+	for p in ["a.gd", "b.gd", "c.gd"]:
+		nav.note(p, Vector2i.ZERO)
+	nav.reset_to("only.gd", Vector2i(4, 0))
 	assert_false(nav.can_go_back())
+	assert_false(nav.can_go_forward())
+	# A subsequent jump records from the reset location.
+	nav.note("next.gd", Vector2i.ZERO)
+	assert_eq(nav.back().path, "only.gd")

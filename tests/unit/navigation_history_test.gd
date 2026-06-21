@@ -1,73 +1,85 @@
 extends "res://tests/framework/test_case.gd"
-## Covers NavigationHistory — the back/forward stacks backing the Navigate Back/Forward shortcuts.
+## Covers NavigationHistory — the index-based navigation list. The headline guarantee
+## (`test_repeated_back_walks_strictly_older`) is the anti-ping-pong: Back, Back must visit
+## progressively older entries, never oscillate.
+
+func _h() -> NavigationHistory:
+	return NavigationHistory.new()
 
 
-func test_back_returns_null_when_empty() -> void:
-	var history := NavigationHistory.new()
-	assert_null(history.back("res://a.gd", Vector2i.ZERO))
+func test_empty_has_no_navigation() -> void:
+	var h := _h()
+	assert_false(h.can_go_back())
+	assert_false(h.can_go_forward())
+	assert_null(h.back())
+	assert_null(h.forward())
+	assert_null(h.current())
 
 
-func test_forward_returns_null_when_empty() -> void:
-	var history := NavigationHistory.new()
-	assert_null(history.forward("res://a.gd", Vector2i.ZERO))
+func test_push_sets_current() -> void:
+	var h := _h()
+	h.push("a.gd", Vector2i(1, 0))
+	assert_eq(h.current().path, "a.gd")
+	assert_false(h.can_go_back())  # only one entry
 
 
-func test_can_go_back_and_forward_reflect_state() -> void:
-	var history := NavigationHistory.new()
-	assert_false(history.can_go_back())
-	assert_false(history.can_go_forward())
-	history.mark("res://a.gd", Vector2i.ZERO)
-	assert_true(history.can_go_back())
-	assert_false(history.can_go_forward())
+## The anti-ping-pong guarantee: with a,b,c,d, repeated Back yields c, b, a — strictly older.
+func test_repeated_back_walks_strictly_older() -> void:
+	var h := _h()
+	for p in ["a", "b", "c", "d"]:
+		h.push(p, Vector2i.ZERO)
+	assert_eq(h.back().path, "c")
+	assert_eq(h.back().path, "b")
+	assert_eq(h.back().path, "a")
+	assert_null(h.back())
+	assert_false(h.can_go_back())
 
 
-func test_back_returns_marked_point_and_enables_forward() -> void:
-	var history := NavigationHistory.new()
-	history.mark("res://a.gd", Vector2i(1, 1))
-	var point := history.back("res://b.gd", Vector2i(2, 2))
-	assert_not_null(point)
-	assert_eq(point.path, "res://a.gd")
-	assert_eq(point.caret, Vector2i(1, 1))
-	assert_true(history.can_go_forward())
+func test_forward_after_back_returns_newer() -> void:
+	var h := _h()
+	for p in ["a", "b", "c"]:
+		h.push(p, Vector2i.ZERO)
+	h.back()  # -> b
+	h.back()  # -> a
+	assert_eq(h.forward().path, "b")
+	assert_eq(h.forward().path, "c")
+	assert_null(h.forward())
 
 
-func test_back_then_forward_round_trips_to_starting_position() -> void:
-	var history := NavigationHistory.new()
-	history.mark("res://a.gd", Vector2i(1, 1))
-	var back_point := history.back("res://b.gd", Vector2i(2, 2))
-	assert_eq(back_point.path, "res://a.gd")
-	var forward_point := history.forward("res://a.gd", back_point.caret)
-	assert_eq(forward_point.path, "res://b.gd")
-	assert_eq(forward_point.caret, Vector2i(2, 2))
+func test_push_after_back_truncates_forward() -> void:
+	var h := _h()
+	for p in ["a", "b", "c"]:
+		h.push(p, Vector2i.ZERO)
+	h.back()  # current = b, forward = [c]
+	assert_true(h.can_go_forward())
+	h.push("e", Vector2i.ZERO)  # a new navigation discards the forward (c)
+	assert_false(h.can_go_forward())
+	assert_eq(h.current().path, "e")
+	assert_eq(h.back().path, "b")  # ...and a/b are still behind e
 
 
-func test_mark_clears_pending_forward_history() -> void:
-	var history := NavigationHistory.new()
-	history.mark("res://a.gd", Vector2i.ZERO)
-	history.back("res://b.gd", Vector2i.ZERO)
-	assert_true(history.can_go_forward())
-	history.mark("res://c.gd", Vector2i.ZERO)
-	assert_false(history.can_go_forward())
+func test_back_preserves_caret() -> void:
+	var h := _h()
+	h.push("a.gd", Vector2i(7, 3))
+	h.push("b.gd", Vector2i(0, 0))
+	assert_eq(h.back().caret, Vector2i(7, 3))
 
 
-func test_multiple_marks_pop_most_recent_first() -> void:
-	var history := NavigationHistory.new()
-	history.mark("res://a.gd", Vector2i.ZERO)
-	history.mark("res://b.gd", Vector2i.ZERO)
-	assert_eq(history.back("res://c.gd", Vector2i.ZERO).path, "res://b.gd")
-	assert_eq(history.back("res://c.gd", Vector2i.ZERO).path, "res://a.gd")
-	assert_null(history.back("res://c.gd", Vector2i.ZERO))
+func test_capped_to_max_entries_dropping_oldest() -> void:
+	var h := _h()
+	for i in 130:
+		h.push("file_%d" % i, Vector2i.ZERO)
+	var steps := 0
+	while h.can_go_back():
+		h.back()
+		steps += 1
+	assert_eq(steps, 99)  # 100 entries total -> 99 Back steps to reach the oldest kept
+	assert_eq(h.current().path, "file_30")  # 0..29 evicted
 
 
-func test_back_history_is_capped_and_drops_oldest() -> void:
-	var history := NavigationHistory.new()
-	for i in 101:
-		history.mark("res://file_%d.gd" % i, Vector2i.ZERO)
-	var popped: Array[String] = []
-	var point := history.back("res://current.gd", Vector2i.ZERO)
-	while point != null:
-		popped.append(point.path)
-		point = history.back("res://current.gd", Vector2i.ZERO)
-	assert_size(popped, 100)
-	assert_false(popped.has("res://file_0.gd"), "oldest entry should have been evicted")
-	assert_true(popped.has("res://file_100.gd"))
+func test_clear_empties() -> void:
+	var h := _h()
+	h.push("a", Vector2i.ZERO)
+	h.clear()
+	assert_null(h.current())
+	assert_false(h.can_go_back())
