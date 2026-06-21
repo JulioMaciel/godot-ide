@@ -295,29 +295,45 @@ func _enclosing_func_name(text: String, line: int) -> String:
 		i -= 1
 	return ""
 
-## {name, kind, type, value} for a `var`/`const` declaration of `name`, or {}. `type` is the explicit
-## hint or the inferred initializer type ("" if neither resolves); `value` is a constant's initializer.
+## {name, kind, type, value, doc} for a `var`/`const` declaration of `name`, or {}. `type` is the
+## explicit hint or the inferred initializer type ("" if neither resolves); `value` is a constant's
+## initializer; `doc` is the `##` comment above the declaration.
 func _decl_symbol(text: String, name: String) -> Dictionary:
 	var head := "^\\s*(?:@\\w+(?:\\([^)]*\\))?\\s+)*(?:static\\s+)?(var|const)\\s+" + name
 	var re_typed := RegEx.create_from_string(head + "\\s*:\\s*([A-Za-z_][\\w.]*)")
 	var re_assign := RegEx.create_from_string(head + "\\s*(?::=|=)\\s*(.+)$")
 	var re_bare := RegEx.create_from_string(head + "\\b")
-	for raw in text.split("\n"):
+	var lines := text.split("\n")
+	for i in lines.size():
+		var raw: String = lines[i]
 		var mt := re_typed.search(raw)
 		if mt != null:
-			return {name = name, kind = _value_kind(mt.get_string(1)), type = mt.get_string(2), value = ""}
+			return {name = name, kind = _value_kind(mt.get_string(1)), type = mt.get_string(2), value = "", doc = _doc_comment_above(lines, i)}
 		var ma := re_assign.search(raw)
 		if ma != null:
 			var rhs := ma.get_string(2).strip_edges()
 			var value := rhs if ma.get_string(1) == "const" else ""
-			return {name = name, kind = _value_kind(ma.get_string(1)), type = infer_type(text, rhs), value = value}
+			return {name = name, kind = _value_kind(ma.get_string(1)), type = infer_type(text, rhs), value = value, doc = _doc_comment_above(lines, i)}
 		var mb := re_bare.search(raw)
 		if mb != null:
-			return {name = name, kind = _value_kind(mb.get_string(1)), type = "", value = ""}
+			return {name = name, kind = _value_kind(mb.get_string(1)), type = "", value = "", doc = _doc_comment_above(lines, i)}
 	return {}
 
 func _value_kind(keyword: String) -> String:
 	return "constant" if keyword == "const" else "variable"
+
+## The contiguous `##` doc-comment block immediately above `decl_line`, joined into one flowing string
+## (markers stripped), or "" when there's none. Drives the hover card's prose, like an engine doc card.
+func _doc_comment_above(lines: PackedStringArray, decl_line: int) -> String:
+	var docs := PackedStringArray()
+	var i := decl_line - 1
+	while i >= 0:
+		var stripped := lines[i].strip_edges()
+		if not stripped.begins_with("##"):
+			break
+		docs.insert(0, stripped.substr(2).strip_edges())
+		i -= 1
+	return " ".join(docs)
 
 ## Resolves a member access `receiver.member` under (line, column) to a **project** member descriptor
 ## {name, kind, type, value, owner} — a user-declared field/method/const/signal/enum on the receiver's
@@ -343,7 +359,10 @@ func member_symbol_at(text: String, line: int, column: int) -> Dictionary:
 	if receiver == "self":
 		# Own (current-file) members first, then up the extends chain.
 		var own := _member_descriptor(DocumentScanner.top_level_symbols(text), word, DocumentScanner.declared_class_name(text))
-		return own if not own.is_empty() else _project_member(_self_base(text), word)
+		if not own.is_empty():
+			own["doc"] = _doc_comment_above(text.split("\n"), _decl_line(text, word))
+			return own
+		return _project_member(_self_base(text), word)
 	var receiver_type := _expression_type(text, receiver)
 	return _project_member(receiver_type, word) if not receiver_type.is_empty() else {}
 
@@ -360,6 +379,7 @@ func _project_member(type_name: String, member: String) -> Dictionary:
 		var source := _source_text(path)
 		var hit := _member_descriptor(DocumentScanner.top_level_symbols(source), member, current)
 		if not hit.is_empty():
+			hit["doc"] = _doc_comment_above(source.split("\n"), _decl_line(source, member))
 			return hit
 		current = DocumentScanner.extends_base(source)
 		if current.is_empty():

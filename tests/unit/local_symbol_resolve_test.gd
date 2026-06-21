@@ -65,6 +65,16 @@ func test_empty_when_no_identifier() -> void:
 	assert_true(_engine.local_symbol_at("\t", 0, 1).is_empty())
 
 
+func test_doc_comment_above_declaration_is_captured() -> void:
+	var sym := _engine.local_symbol_at("## How many lives remain.\nvar lives := 3\nlives", 2, 2)
+	assert_eq(sym.get("doc", ""), "How many lives remain.")
+
+
+func test_multiline_doc_comment_joins_into_one_string() -> void:
+	var sym := _engine.local_symbol_at("## First line.\n## Second line.\nvar x := 1\nx", 3, 1)
+	assert_eq(sym.get("doc", ""), "First line. Second line.")
+
+
 func test_untyped_parameter_is_skipped() -> void:
 	# An untyped param has no type to show — defer to nothing rather than a typeless card.
 	assert_true(_engine.local_symbol_at("func f(x):\n\tx", 1, 1).is_empty())

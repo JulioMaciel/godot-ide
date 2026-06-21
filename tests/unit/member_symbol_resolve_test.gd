@@ -5,7 +5,7 @@ extends "res://tests/framework/test_case.gd"
 
 var _engine: CompletionEngine
 
-const _FOO := "class_name Foo\nextends Node\nvar health: int\nfunc attack() -> Vector2:\n\tpass\nsignal died\nconst MAX := 9"
+const _FOO := "class_name Foo\nextends Node\n## The creature's hit points.\nvar health: int\nfunc attack() -> Vector2:\n\tpass\nsignal died\nconst MAX := 9"
 
 
 func before_test() -> void:
@@ -44,6 +44,11 @@ func test_engine_receiver_returns_empty() -> void:
 
 func test_bare_identifier_is_not_member_access() -> void:
 	assert_true(_engine.member_symbol_at("var f := Foo.new()\nf", 1, 1).is_empty())
+
+
+func test_member_doc_comment_is_captured() -> void:
+	var sym := _engine.member_symbol_at("var f := Foo.new()\nf.health", 1, 4)
+	assert_eq(sym.get("doc", ""), "The creature's hit points.")
 
 
 func test_self_member_of_current_file() -> void:

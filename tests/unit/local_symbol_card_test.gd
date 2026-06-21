@@ -31,5 +31,10 @@ func test_member_card_qualifies_with_owner() -> void:
 	assert_contains(card, "int")
 
 
+func test_card_includes_doc_comment_prose() -> void:
+	var card := LocalSymbolCard.render({name = "hp", kind = "variable", type = "int", value = "", doc = "Current health points."})
+	assert_contains(card, "Current health points.")
+
+
 func test_empty_name_renders_nothing() -> void:
 	assert_eq(LocalSymbolCard.render({name = "", kind = "variable", type = "int", value = ""}), "")
