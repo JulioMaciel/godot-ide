@@ -17,7 +17,41 @@ when in doubt, `CLAUDE.md` reflects the current standing decision.
 
 ---
 
-## 2026-06-21 — vector-literal typing sugar (`v2,4 ` → `Vector2i(2,4)`)
+## 2026-06-21 — typed var-value shorthand (`var x 9 ` → `var x: int = 9`); vector sugar folded in
+
+Generalises the morning's vector sugar (below) into one **`=`-less** typed var-value shorthand, per
+the user: writing `var`/`const NAME <value>` — **no `=`, no `:`** — and ending the value with a
+**space or Enter** rewrites the declaration to a fully-typed literal. The absence of `=` is the opt-in
+signal: it distinguishes the literal shorthand from a reference (`var x = foo`, still handled by
+auto-type-by-value on line-leave) and is itself not valid GDScript, so there's nothing to clobber.
+
+**Value classes** (single token after the name):
+`9`→`int 9` · `9.9`→`float 9.9` · `t`/`true`→`bool true`, `f`/`false`→`bool false` ·
+`v2,4`→`Vector2i Vector2i(2,4)` (2/3/4 comps, `.`→float variant) · any identifier-like word →
+`StringName &"word"` (project convention — never plain `String`).
+
+**The `=` vector form was dropped.** `var x = v2,4 ` is no longer the trigger; it's now `var x v2,4 `.
+(Supersedes the entry directly below, which shipped the `=`-only Vector2/3/4 form earlier today.)
+
+**Split.**
+- `features/var_value_sugar.gd` (`VarValueSugar.rewrite(line_text) -> {line, caret}` or `{}`):
+  matches `^(\s*)(var|const)\s+([A-Za-z_]\w*)\s+(\S+?)\s*$` (trailing trigger space optional, so the
+  same helper serves both triggers), classifies the token via `_classify` (bool keywords before the
+  StringName fallback, since they're also identifiers), and composes the typed line. Bails (`{}`) on a
+  bare decl, an `=`/`:` form, or an unclassifiable token.
+- `features/vector_literal_sugar.gd` refactored from a decl-line `rewrite` to a pure token classifier
+  `VectorLiteralSugar.classify(token) -> {type, value}` (the vector branch of `_classify`).
+- `CodeEditorView`: `_expand_var_value()` (space, in the `_apply_typing_fixes` chain where
+  `_expand_vector_literal` was) and `_try_expand_var_value()` (Enter, in the `_gui_input` Enter chain
+  alongside trait/strenum expansion) — the Enter path also inserts `\n`+indent ("complete and move on")
+  and syncs the document. Gated by `editor/var_value_sugar` (renamed from `editor/vector_literal`).
+
+**Tests.** `tests/unit/var_value_sugar_test.gd` (int/float/bool t·f·true·false/StringName/vector/const/
+indent/negative/no-trailing-space, plus `{}` for bare decl / `=` form / `:` form / junk),
+`vector_literal_sugar_test.gd` rewritten to cover `classify`, and refreshed e2e cases in
+`code_editor_typing_test.gd` (space triggers for int/StringName/bool/vector + a direct Enter case).
+
+## 2026-06-21 — vector-literal typing sugar (`v2,4 ` → `Vector2i(2,4)`) *(superseded — see entry above; the `=` form is gone, vectors now use the `=`-less shorthand)*
 
 A new as-you-type sugar in the same family as `_expand_vector_abbrev` (`v2 `→`Vector2 `) and
 `_expand_zero_float`. While writing a declaration `var some_name = v`, typing the values plus a

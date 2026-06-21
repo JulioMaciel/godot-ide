@@ -186,7 +186,7 @@ func _gui_input(event: InputEvent) -> void:
 		confirm_code_completion()
 		insert_text_at_caret(".")
 		accept_event()
-	elif (key.keycode == KEY_ENTER or key.keycode == KEY_KP_ENTER) and get_code_completion_selected_index() < 0 and (_try_expand_trait() or _try_expand_strenum()):
+	elif (key.keycode == KEY_ENTER or key.keycode == KEY_KP_ENTER) and get_code_completion_selected_index() < 0 and (_try_expand_trait() or _try_expand_strenum() or _try_expand_var_value()):
 		accept_event()
 
 ## Forces a completion popup even with an empty word. CodeEdit needs the char
@@ -365,7 +365,7 @@ func _apply_typing_fixes() -> bool:
 		return true
 	if _expand_vector_abbrev():
 		return true
-	if _expand_vector_literal():
+	if _expand_var_value():
 		return true
 	if _dict_bracket_to_brace():
 		return true
@@ -533,12 +533,12 @@ func _try_vector_token(line: int, token_end: int, abbr: String, full: String, ke
 	_suppress_text_signal = false
 	return true
 
-## Typing a space after `var/const NAME = v2,4` rewrites the declaration to a fully-typed
-## Vector construction: `var NAME: Vector2i = Vector2i(2,4)`. The comma count picks the
-## dimension (2/3/4) and a `.` in any value picks the float variant. Declaration-only; the
-## pure VectorLiteralSugar bails on anything it doesn't recognise. Gated by `editor/vector_literal`.
-func _expand_vector_literal() -> bool:
-	if not Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.VECTOR_LITERAL, true):
+## Typing a space after a `var/const NAME <value>` shorthand (no `=`/`:`) rewrites it to a fully-typed
+## literal: `var n 9 ` → `var n: int = 9`. The value is classified by VarValueSugar (int/float/bool/
+## StringName/Vector). Declaration-only; the helper bails on anything it doesn't recognise. Gated by
+## `editor/var_value_sugar`. (The Enter trigger is `_try_expand_var_value` in `_gui_input`.)
+func _expand_var_value() -> bool:
+	if not _var_value_enabled():
 		return false
 	var line := get_caret_line()
 	var column := get_caret_column()
@@ -547,7 +547,7 @@ func _expand_vector_literal() -> bool:
 		return false  # trigger is a trailing space at the end of the line
 	if _in_string_or_comment(line_text, column):
 		return false
-	var result := VectorLiteralSugar.rewrite(line_text)
+	var result := VarValueSugar.rewrite(line_text)
 	if result.is_empty():
 		return false
 	var new_line: String = result.line
@@ -560,6 +560,38 @@ func _expand_vector_literal() -> bool:
 	set_caret_column(caret)
 	_suppress_text_signal = false
 	return true
+
+## Enter on a `var/const NAME <value>` shorthand: rewrites the declaration (same as the space trigger)
+## and then drops to a fresh indented line — "complete and move on". Returns true (consumes Enter) when
+## an expansion happened. Reported as an edit so the tab/auto-save/lint react.
+func _try_expand_var_value() -> bool:
+	if not _var_value_enabled():
+		return false
+	var line := get_caret_line()
+	var line_text := get_line(line)
+	if get_caret_column() != line_text.length():
+		return false  # only when the caret sits at the end of the shorthand
+	if _in_string_or_comment(line_text, line_text.length()):
+		return false
+	var result := VarValueSugar.rewrite(line_text)
+	if result.is_empty():
+		return false
+	var new_line: String = result.line
+	var indent := new_line.substr(0, new_line.length() - new_line.strip_edges(true, false).length())
+	_suppress_text_signal = true
+	remove_text(line, 0, line, line_text.length())
+	set_caret_line(line)
+	set_caret_column(0)
+	insert_text_at_caret(new_line + "\n" + indent)
+	_suppress_text_signal = false
+	if document != null:
+		document.text = text
+		document.is_modified = true
+		text_edited.emit(document)
+	return true
+
+func _var_value_enabled() -> bool:
+	return Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.VAR_VALUE_SUGAR, true)
 
 ## Typing `[` to start a Dictionary literal value swaps it to `{` (Dictionary syntax),
 ## keeping the auto-closed pair and the caret between the braces. Same-line decl only.

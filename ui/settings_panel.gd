@@ -52,7 +52,7 @@ func _build() -> void:
 	_add_toggle(vbox, "Quick symbols (line start)", SettingsKeys.SECTION_EDITOR, SettingsKeys.QUICK_SYMBOLS, false)
 	_add_toggle(vbox, "Input shifting (&& ||)", SettingsKeys.SECTION_EDITOR, SettingsKeys.INPUT_SHIFTING, false)
 	_add_toggle(vbox, "New-line keyword sugar (v→var)", SettingsKeys.SECTION_EDITOR, SettingsKeys.NEWLINE_SUGAR, true)
-	_add_toggle(vbox, "Vector literal sugar (v2,4→Vector2i)", SettingsKeys.SECTION_EDITOR, SettingsKeys.VECTOR_LITERAL, true)
+	_add_toggle(vbox, "Var value sugar (var x 9→typed)", SettingsKeys.SECTION_EDITOR, SettingsKeys.VAR_VALUE_SUGAR, true)
 	_add_toggle(vbox, "Highlight current line", SettingsKeys.SECTION_EDITOR, SettingsKeys.HIGHLIGHT_CURRENT_LINE, true)
 	_add_toggle(vbox, "Line comment button", SettingsKeys.SECTION_EDITOR, SettingsKeys.LINE_COMMENT_BUTTON, true)
 	_add_toggle(vbox, "Doc comment preview (## rich text)", SettingsKeys.SECTION_EDITOR, SettingsKeys.DOC_COMMENT_PREVIEW, true)
