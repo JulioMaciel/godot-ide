@@ -833,6 +833,24 @@ func strenum_member_values(qualified: String) -> PackedStringArray:
 			out.append(m.text)
 	return out
 
+## The fully-qualified member names of an enum-like Dictionary key type — used to fill an enum-keyed
+## Dictionary literal. Covers a native `enum` (`Class.Enum` → `Class.Enum.MEMBER`), an inner-class
+## strenum (`Enums.Quality` → `Enums.Quality.Rare`), and a global strenum holder (`Direction` →
+## `Direction.south`). Returns [] when `key_type` is not an enum-like type with resolvable members.
+func enum_key_names(text: String, key_type: String) -> PackedStringArray:
+	var out := PackedStringArray()
+	# A dotted type (`GE.DMG`, `Enums.Quality`) resolves to ONLY its own enum/strenum members (no base
+	# leak), so accept any int-enum CONSTANT or StringName const. A bare holder (`Direction`) resolves
+	# up the `extends` chain too, so restrict to its StringName consts — that excludes inherited
+	# Object/RefCounted int constants (`CONNECT_*`, `NOTIFICATION_*`) that aren't keys.
+	var dotted := key_type.contains(".")
+	for m in _all_members(key_type):
+		var is_strenum_const := m.type_name == "StringName"
+		var is_enum_value := dotted and m.kind == CompletionItem.Kind.CONSTANT
+		if is_strenum_const or is_enum_value:
+			out.append("%s.%s" % [key_type, m.text])
+	return out
+
 ## If the caret sits in a call's argument list, returns {func_name, receiver, arg_index}; else {}.
 ## Scans left from the caret balancing brackets to the call's unmatched `(`; bails inside an
 ## array/dict literal (an unmatched `[`/`{` first).

@@ -620,6 +620,7 @@ func _create_view(doc: EditorDocument, group: EditorGroup) -> CodeEditorView:
 	view.set_hover_provider(_hover_card_bbcode.bind(view))
 	view.set_type_hint_provider(_engine.inferred_decl_type)
 	view.set_link_provider(_link_target_at.bind(view))
+	view.set_enum_key_provider(_engine.enum_key_names)
 	view.go_to_definition_requested.connect(_go_to_definition_at.bind(view))
 	return view
 
@@ -998,7 +999,69 @@ func _on_editor_context(line: int, column: int, screen_pos: Vector2, view: CodeE
 		labels.append("Convert to enum")
 		actions.append(_convert_strenum.bind(line))
 	_append_string_type_actions(labels, actions, view.get_line(line), line)
+	_append_dict_fill_action(labels, actions, view, line)
 	_editor_menu.show_actions(labels, actions, Vector2i(screen_pos))
+
+## Adds a "Fill all enum keys" entry when `line` is (or sits inside) a typed Dictionary literal whose
+## key type is an enum-like type with resolvable members — pre-filling every member as a key with the
+## value type's zero default.
+func _append_dict_fill_action(labels: Array[String], actions: Array[Callable], view: CodeEditorView, line: int) -> void:
+	var decl_line := _dict_decl_line_for(view, line)
+	if decl_line < 0:
+		return
+	var types := DictKeyFill.parse_types(view.get_line(decl_line))
+	var key_type: String = types.get("key_type", "")
+	if _engine.enum_key_names(view.text, key_type).is_empty():
+		return
+	labels.append("-")
+	actions.append(Callable())
+	labels.append("Fill all enum keys")
+	actions.append(_fill_dict_enum_keys.bind(view, decl_line))
+
+## The line index of the Dictionary declaration enclosing (or equal to) `line`, or -1. A click on the
+## decl line itself, or on an entry line below it before the closing `}`, both resolve to the decl.
+func _dict_decl_line_for(view: CodeEditorView, line: int) -> int:
+	if not DictKeyFill.parse_types(view.get_line(line)).is_empty():
+		return line
+	var i := line - 1
+	while i >= 0:
+		var t := view.get_line(i)
+		if not DictKeyFill.parse_types(t).is_empty() and t.contains("{"):
+			return i
+		if t.contains("}"):
+			return -1
+		i -= 1
+	return -1
+
+## Replaces the body of the enum-keyed Dictionary literal opened on `decl_line` with one entry per
+## enum member (value = the value type's zero default), splicing between the `{` and `}`.
+func _fill_dict_enum_keys(view: CodeEditorView, decl_line: int) -> void:
+	var decl_text := view.get_line(decl_line)
+	var types := DictKeyFill.parse_types(decl_text)
+	var key_type: String = types.get("key_type", "")
+	var value_type: String = types.get("value_type", "")
+	var keys := _engine.enum_key_names(view.text, key_type)
+	if keys.is_empty():
+		return
+	var open := decl_text.find("{")
+	if open < 0:
+		return
+	# Find the closing brace: same line, or the first later line whose content is `}`.
+	var close_line := decl_line
+	var indent := decl_text.substr(0, decl_text.length() - decl_text.strip_edges(true, false).length())
+	if not decl_text.substr(open + 1).contains("}"):
+		var i := decl_line + 1
+		while i < view.get_line_count():
+			if view.get_line(i).strip_edges().begins_with("}"):
+				close_line = i
+				break
+			i += 1
+		if close_line == decl_line:
+			return
+	var block := DictKeyFill.fill_block(indent + "\t", keys, value_type)
+	var head := decl_text.substr(0, open + 1)
+	var new_text := head + "\n" + block + "\n" + indent + "}"
+	view.replace_dict_literal(decl_line, close_line, new_text)
 
 ## Builds + shows the return-type picker (only types, incl. strenums as StringName) for the func on
 ## `line`. Each pick rewrites the `-> Type` and seeds a default return.

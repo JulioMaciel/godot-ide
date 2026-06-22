@@ -17,6 +17,45 @@ when in doubt, `CLAUDE.md` reflects the current standing decision.
 
 ---
 
+## 2026-06-21 — intelligent enum-keyed Dictionary entry (scaffold + value separator + fill-all)
+
+Made `Dictionary[Enum, V]` literals type-aware: when the key type is an enum-like type the user
+created (native `enum`, global strenum holder, or inner-class strenum), the editor scaffolds keys and
+seeds the value slot, plus a right-click "Fill all enum keys" bulk action. Driven by the prompt's
+example `var resistances: Dictionary[GE.DMG, float] = {`.
+
+- **Pure helper `features/dict_key_fill.gd` (`DictKeyFill`).** `parse_types(line)` extracts `{key_type,
+  value_type}` from a `Dictionary[K, V]` decl (top-level-comma split tolerates a nested `Array[int]`
+  value). `is_inside_literal(line, col)` = caret sits right inside the decl's own empty `{}` (assignment
+  `=` before the `{`, only whitespace between `{` and caret — so a caret past `}` doesn't match).
+  `key_prefix(type)` → `GE.DMG.` (bails on a lowercase/builtin type). `entry_line`/`fill_block` build
+  `KEY : <zero>,` lines, the value defaulted via `ReturnDefaults.value_for` (float→0.0, int→0, …). Fully
+  unit-tested (`tests/unit/dict_key_fill_test.gd`).
+- **Engine member enumeration `CompletionEngine.enum_key_names(text, key_type)`.** Returns the
+  fully-qualified member names (`GE.DMG.FIRE`, `Direction.north`) of an enum-like key type via the
+  existing `_all_members`. A **dotted** type (`GE.DMG`, `Enums.Quality`) resolves to only its own
+  enum/strenum members (no base leak) → accept any int-enum CONSTANT or StringName const; a **bare**
+  holder (`Direction`) walks the `extends` chain too, so it's restricted to StringName consts — that
+  excludes inherited Object/RefCounted int constants (`CONNECT_*`, `NOTIFICATION_*`) which aren't keys.
+- **Editor scaffold (`CodeEditorView._try_dict_key_scaffold`, on the Enter chain in `_gui_input`).**
+  Enter inside an enum-keyed literal drops to a fresh body line, pre-inserts the key prefix (`GE.DMG.`),
+  and pops member completion (`request_code_completion(true)`; the popup is the normal member-access path
+  — verified by `test_completion_at_scaffolded_dict_key_prefix_lists_members`). Two cases: first entry
+  (caret in the empty `{}` — splices the prefix line before the `}`) and continuation (Enter at the end
+  of a completed `KEY : VALUE` line — ensures a trailing comma, then adds the next prefix line).
+- **Value separator (`_try_dict_value_separator`, a `_apply_typing_fixes` structural fix).** When a
+  dict-literal body line becomes a complete, valid fully-qualified enum key (matches `enum_key_names`
+  for the enclosing decl), auto-appends ` : ` and stops (no completion re-request — the value, e.g. a
+  float, has none). Fires whether the key was completed from the popup or typed by hand.
+- **Right-click "Fill all enum keys" (`EditorShell._append_dict_fill_action` / `_fill_dict_enum_keys`).**
+  Shown when the clicked line is (or sits inside, via `_dict_decl_line_for`) an enum-keyed dict literal.
+  Replaces the literal body with one `KEY : <zero>,` entry per enum member, spliced between `{` and `}`
+  by `CodeEditorView.replace_dict_literal` (a `ScrollAnchor`-preserving multi-line replace).
+- **Wiring.** The view holds no engine reference — a new `set_enum_key_provider` callback
+  (`_engine.enum_key_names`) mirrors the existing hover/link/type-hint provider pattern. The two
+  view-side scaffolds are decoupled; the bulk fill lives in the shell (the only coordinator).
+- Verified: parse-clean, full suite 566 green (0 SCRIPT ERROR), release EXE rebuilt (108.5 MB).
+
 ## 2026-06-21 — hover/navigation IDE batch (the four follow-ups to the type card)
 
 Built the follow-ups flagged by the type-card entry below, all reusing the engine's existing type

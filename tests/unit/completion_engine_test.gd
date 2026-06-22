@@ -49,6 +49,37 @@ func test_classify_token_numeric_vs_builtin() -> void:
 	assert_eq(_engine.classify_token("Vector2", 0, 0, empty)["category"], CompletionEngine.TokenCategory.BUILTIN_TYPE)
 
 
+func test_enum_key_names_for_global_strenum_holder() -> void:
+	var src := "class_name Direction\nconst north: StringName = &\"direction_north\"\nconst south: StringName = &\"direction_south\"\nconst all: Array[StringName] = [north, south]"
+	_engine.refresh_file("res://direction.gd", src)
+	_engine.set_text_provider(func(p: String) -> String: return src if p == "res://direction.gd" else "")
+	var names := _engine.enum_key_names("", "Direction")
+	assert_has_all(names, ["Direction.north", "Direction.south"])
+	assert_false("Direction.all" in names)  # the `all` helper array is not a key
+
+
+func test_enum_key_names_for_native_enum_in_project_file() -> void:
+	var src := "class_name GE\nenum DMG { FIRE, ICE, POISON }"
+	_engine.refresh_file("res://ge.gd", src)
+	_engine.set_text_provider(func(p: String) -> String: return src if p == "res://ge.gd" else "")
+	var names := _engine.enum_key_names("", "GE.DMG")
+	assert_has_all(names, ["GE.DMG.FIRE", "GE.DMG.ICE", "GE.DMG.POISON"])
+
+
+func test_enum_key_names_empty_for_non_enum_type() -> void:
+	assert_empty(_engine.enum_key_names("", "float"))
+
+
+func test_completion_at_scaffolded_dict_key_prefix_lists_members() -> void:
+	# The Enter-scaffold inserts an indented `GE.DMG.` line; completion there must list the enum leaves.
+	var src := "class_name GE\nenum DMG { FIRE, ICE, POISON }"
+	_engine.refresh_file("res://ge.gd", src)
+	_engine.set_text_provider(func(p: String) -> String: return src if p == "res://ge.gd" else "")
+	var doc := "var resistances: Dictionary[GE.DMG, float] = {\n\tGE.DMG.\n}"
+	var names := _texts(_engine.complete(doc, 1, 8))  # caret right after `\tGE.DMG.`
+	assert_has_all(names, ["FIRE", "ICE", "POISON"])
+
+
 func test_infer_type_from_literals_and_constructors() -> void:
 	assert_eq(_engine.infer_type("", "true"), "bool")
 	assert_eq(_engine.infer_type("", "\"hi\""), "String")

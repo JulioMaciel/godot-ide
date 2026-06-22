@@ -40,6 +40,8 @@ var _inlay_renderer: InlayHintRenderer
 # (line, start, end) so a moving mouse re-queries the engine only when it crosses to a new identifier.
 var _link_overlay: CtrlLinkOverlay
 var _link_provider := Callable()
+# Enum-key provider for intelligent Dictionary entry: (full_text, key_type) -> PackedStringArray.
+var _enum_key_provider := Callable()
 var _link_query := Vector3i(-1, -1, -1)
 var _link_active := false
 var _default_cursor := Control.CURSOR_ARROW
@@ -119,6 +121,12 @@ func set_type_hint_provider(provider: Callable) -> void:
 ## has a definition/doc target). Decoupled like the hover provider — the view holds no engine reference.
 func set_link_provider(provider: Callable) -> void:
 	_link_provider = provider
+
+## Supplies the enum-key provider for intelligent Dictionary entry: `cb(full_text, key_type) ->
+## PackedStringArray` (fully-qualified member names of an enum-like Dictionary key type, [] when it
+## isn't one). Decoupled like the other providers — the view holds no engine reference.
+func set_enum_key_provider(provider: Callable) -> void:
+	_enum_key_provider = provider
 
 func _configure(highlighter: CodeHighlighter, tab_size: int) -> void:
 	syntax_highlighter = highlighter
@@ -228,7 +236,7 @@ func _gui_input(event: InputEvent) -> void:
 		confirm_code_completion()
 		insert_text_at_caret(".")
 		accept_event()
-	elif (key.keycode == KEY_ENTER or key.keycode == KEY_KP_ENTER) and get_code_completion_selected_index() < 0 and (_try_expand_trait() or _try_expand_strenum() or _try_add_return_type() or _try_expand_var_value()):
+	elif (key.keycode == KEY_ENTER or key.keycode == KEY_KP_ENTER) and get_code_completion_selected_index() < 0 and (_try_dict_key_scaffold() or _try_expand_trait() or _try_expand_strenum() or _try_add_return_type() or _try_expand_var_value()):
 		accept_event()
 
 ## Forces a completion popup even with an empty word. CodeEdit needs the char
@@ -414,6 +422,8 @@ func _apply_typing_fixes() -> bool:
 	if _expand_var_value():
 		return true
 	if _dict_bracket_to_brace():
+		return true
+	if _try_dict_value_separator():
 		return true
 	if _quick_symbol():
 		return true
@@ -701,6 +711,118 @@ func _dict_bracket_to_brace() -> bool:
 	set_caret_column(column)  # between the braces
 	_suppress_text_signal = false
 	return true
+
+## Enter inside an enum-keyed `Dictionary[Enum, V] = { … }` literal: drop to a fresh body line,
+## pre-insert the enum-key prefix (`GE.DMG.`), and pop the member completion. Fires both for the first
+## entry (caret in the empty `{}`) and for a continuation (Enter at the end of a completed entry line),
+## so each new line auto-scaffolds the next key. Returns true (consumes Enter) when it scaffolded.
+func _try_dict_key_scaffold() -> bool:
+	if not _enum_key_provider.is_valid():
+		return false
+	var line := get_caret_line()
+	var line_text := get_line(line)
+	var column := get_caret_column()
+	# First entry: caret sits inside the declaration's own empty `{}`.
+	if DictKeyFill.is_inside_literal(line_text, column):
+		return _scaffold_first_entry(line, line_text)
+	# Continuation: caret at the end of a completed entry line (`<indent>KEY : VALUE`) inside the literal.
+	if column == line_text.length() and line_text.strip_edges().contains(":"):
+		var decl := _enclosing_dict_decl_line(line)
+		if not decl.is_empty():
+			return _scaffold_continuation_entry(line, line_text, decl)
+	return false
+
+## Scaffolds the first entry of an empty literal: splices `\n<indent>PREFIX\n` before the closing `}`,
+## leaving it on its own line. `decl_text` is the declaration line itself.
+func _scaffold_first_entry(line: int, decl_text: String) -> bool:
+	var key_type: String = DictKeyFill.parse_types(decl_text).get("key_type", "")
+	var prefix := DictKeyFill.key_prefix(key_type)
+	if prefix.is_empty() or _enum_key_provider.call(text, key_type).is_empty():
+		return false
+	var base_indent := _leading_ws(decl_text)
+	var indent := base_indent + "\t"
+	_suppress_text_signal = true
+	insert_text_at_caret("\n" + indent + prefix + "\n" + base_indent)
+	set_caret_line(line + 1)
+	set_caret_column(indent.length() + prefix.length())
+	_suppress_text_signal = false
+	_report_scaffold_edit()
+	request_code_completion(true)  # pop the enum members for the just-inserted prefix
+	return true
+
+## Scaffolds a follow-on entry below a completed one: ensures the current entry ends with `,`, then
+## adds `<indent>PREFIX` on a new line. `decl_text` is the enclosing declaration line.
+func _scaffold_continuation_entry(line: int, line_text: String, decl_text: String) -> bool:
+	var key_type: String = DictKeyFill.parse_types(decl_text).get("key_type", "")
+	var prefix := DictKeyFill.key_prefix(key_type)
+	if prefix.is_empty() or _enum_key_provider.call(text, key_type).is_empty():
+		return false
+	var indent := _leading_ws(line_text)
+	var comma := "" if line_text.strip_edges().ends_with(",") else ","
+	_suppress_text_signal = true
+	insert_text_at_caret(comma + "\n" + indent + prefix)
+	set_caret_line(line + 1)
+	set_caret_column(indent.length() + prefix.length())
+	_suppress_text_signal = false
+	_report_scaffold_edit()
+	request_code_completion(true)
+	return true
+
+func _leading_ws(line_text: String) -> String:
+	return line_text.substr(0, line_text.length() - line_text.strip_edges(true, false).length())
+
+func _report_scaffold_edit() -> void:
+	if document != null:
+		document.text = text
+		document.is_modified = true
+		text_edited.emit(document)
+
+## After an enum key is completed on a dict-literal body line (`<indent>GE.DMG.fire` with the caret at
+## its end and no `:` yet), auto-append ` : ` and wait for the value. Recognises completion by the line
+## being a fully-qualified key whose prefix matches the enclosing Dictionary's key type. Returns true
+## when it appended (a structural edit, so completion isn't re-requested this change).
+func _try_dict_value_separator() -> bool:
+	if not _enum_key_provider.is_valid():
+		return false
+	var line := get_caret_line()
+	var line_text := get_line(line)
+	var column := get_caret_column()
+	if column != line_text.length():
+		return false
+	var body := line_text.strip_edges()
+	if body.is_empty() or body.contains(":") or body.ends_with("."):
+		return false
+	var decl := _enclosing_dict_decl_line(line)
+	if decl.is_empty():
+		return false
+	var key_type: String = DictKeyFill.parse_types(decl).get("key_type", "")
+	var prefix := DictKeyFill.key_prefix(key_type)
+	if prefix.is_empty() or not body.begins_with(prefix):
+		return false
+	var names: PackedStringArray = _enum_key_provider.call(text, key_type)
+	if not (body in names):
+		return false  # not a complete, valid enum key yet
+	_suppress_text_signal = true
+	insert_text_at_caret(" : ")
+	_suppress_text_signal = false
+	if document != null:
+		document.text = text
+		document.is_modified = true
+		text_edited.emit(document)
+	return true
+
+## The text of the `Dictionary[K, V] = {` declaration line enclosing the body line `line` (scanning up
+## past entry lines for the open `{`), or "" when `line` isn't inside such a literal.
+func _enclosing_dict_decl_line(line: int) -> String:
+	var i := line - 1
+	while i >= 0:
+		var t := get_line(i)
+		if t.contains("{") and not DictKeyFill.parse_types(t).is_empty():
+			return t
+		if t.contains("}"):
+			return ""
+		i -= 1
+	return ""
 
 ## A digit typed as the first non-whitespace char of a line → its shifted symbol
 ## (`2`→`@`, etc.), for typing annotations/comments without Shift. Off by default
@@ -1018,6 +1140,26 @@ func apply_quick_fix(line_index: int, new_text: String) -> void:
 	set_caret_line(line_index)
 	set_caret_column(clampi(get_caret_column(), 0, new_text.length()))
 	_suppress_text_signal = false
+	if document != null:
+		document.text = text
+		document.is_modified = true
+		text_edited.emit(document)
+
+## Replaces the line span [from_line, to_line] with `new_text` (a Dictionary-literal fill). Reported
+## as an edit so the tab/auto-save/lint react; the caret lands on the first filled entry line.
+func replace_dict_literal(from_line: int, to_line: int, new_text: String) -> void:
+	if from_line < 0 or to_line >= get_line_count() or from_line > to_line:
+		return
+	var anchor := ScrollAnchor.new(self)  # keep the first visible line fixed across the multi-line replace
+	_suppress_text_signal = true
+	remove_text(from_line, 0, to_line, get_line(to_line).length())
+	set_caret_line(from_line)
+	set_caret_column(0)
+	insert_text_at_caret(new_text)
+	set_caret_line(mini(from_line + 1, get_line_count() - 1))
+	set_caret_column(get_line(get_caret_line()).length())
+	_suppress_text_signal = false
+	anchor.restore()
 	if document != null:
 		document.text = text
 		document.is_modified = true
