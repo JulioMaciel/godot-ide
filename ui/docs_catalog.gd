@@ -24,6 +24,12 @@ static func entries() -> Array[DocEntry]:
 	e.append(DocEntry.new(AUTOCOMPLETE, "Force completion",
 		"Trigger completion anywhere with Ctrl+Space (e.g. on an empty line or after an operator).",
 		"Ctrl+Space"))
+	e.append(DocEntry.new(AUTOCOMPLETE, "Override engine methods",
+		"At the class body, type a method-name prefix to get the overridable engine virtuals of the script's base (_ready, _process, _input…) as completions; picking one inserts a full typed stub.",
+		"_pro   →   func _process(delta: float) -> void:\n           pass"))
+	e.append(DocEntry.new(AUTOCOMPLETE, "Await a signal",
+		"After 'await', completion is constrained to signals: 'await receiver.' lists that object's signals; a bare 'await ' offers this script's own/inherited signals plus the create_timer timeout.",
+		"await    →   pressed · timeout · get_tree().create_timer(0.0).timeout"))
 
 	e.append(DocEntry.new(MATCH, "Case suggestions",
 		"Inside 'match <subject>:' where the subject is an enum, every enum entry is offered (fully qualified) as a case.",
@@ -84,6 +90,15 @@ static func entries() -> Array[DocEntry]:
 		"If a mirrored member collides with one of the host's own members, it's flagged as a warning.",
 		"var health: int     # host\n…\nvar health: int     # from trait → collides"))
 
+	e.append(DocEntry.new(TYPING, "Postfix templates",
+		"Type '<expr>.if' (also .for/.while/.var/.not/.return/.match/.print/.notnull) and pick the postfix option to wrap the whole expression into that statement. Only on a statement-start expression.",
+		"velocity.length().if   →   if velocity.length():\nenemies.for            →   for item in enemies:"))
+	e.append(DocEntry.new(TYPING, "New-line keyword sugar",
+		"On an empty line, a short prefix expands to the keyword you predictably want next (caret left where you keep typing).",
+		"v    →   var \nf    →   func () -> void:\nret  →   return "))
+	e.append(DocEntry.new(TYPING, "Typed return value",
+		"Inside a function with a return type, 'ret' on a blank line expands to a 'return' seeded with that type's default value instead of a bare return.",
+		"func score() -> int:\n    ret   →   return 0"))
 	e.append(DocEntry.new(TYPING, "One-line returning func",
 		"Typing '=>' at the end of a signature turns it into a one-line 'return'.",
 		"func square(x) =>   →   func square(x): return "))
