@@ -26,6 +26,8 @@ static func bindings() -> Dictionary[StringName, int]:
 	defaults[ShortcutActions.TOGGLE_COMMENT] = KEY_SLASH | KEY_MASK_CTRL
 	defaults[ShortcutActions.NAVIGATE_BACK] = KEY_LEFT | KEY_MASK_ALT
 	defaults[ShortcutActions.NAVIGATE_FORWARD] = KEY_RIGHT | KEY_MASK_ALT
+	defaults[ShortcutActions.MOVE_LINE_UP] = KEY_UP | KEY_MASK_ALT
+	defaults[ShortcutActions.MOVE_LINE_DOWN] = KEY_DOWN | KEY_MASK_ALT
 	return defaults
 
 ## Actions in display order (drives the shortcuts list in the settings panel).
@@ -49,6 +51,8 @@ static func ordered_actions() -> Array[StringName]:
 		ShortcutActions.TOGGLE_COMMENT,
 		ShortcutActions.NAVIGATE_BACK,
 		ShortcutActions.NAVIGATE_FORWARD,
+		ShortcutActions.MOVE_LINE_UP,
+		ShortcutActions.MOVE_LINE_DOWN,
 	]
 	return order
 
@@ -91,4 +95,8 @@ static func label_of(action: StringName) -> String:
 			return "Navigate Back"
 		ShortcutActions.NAVIGATE_FORWARD:
 			return "Navigate Forward"
+		ShortcutActions.MOVE_LINE_UP:
+			return "Move Line Up"
+		ShortcutActions.MOVE_LINE_DOWN:
+			return "Move Line Down"
 	return String(action)

@@ -159,7 +159,7 @@ Standalone Godot 4.6 app; **pure GDScript**; code intelligence is our **own in-p
 
 **Startup:** opens `EditorShell.DEFAULT_PROJECT_DIR` and restores the previous session (open files, active tab, per-file caret, and split layout).
 
-**Default shortcuts** (all rebindable in settings): `Ctrl+S` save · `Ctrl+O` open · `Ctrl+,` settings · `Ctrl+F` find/replace · `Ctrl+Shift+F` project search · `Ctrl+Space` force completion · `F12` go-to-def · `F2` rename · `Ctrl+.` quick-fix / context action · `Ctrl+Shift+M` problems panel · `Ctrl+Shift+B` project scan · `Alt+Home` docs overlay (`Esc` closes) · `Ctrl+/` (or double-tap `Ctrl`) toggle line/block comment. Also: **Ctrl+click** an identifier to go to its definition (hardcoded mouse gesture, not a rebindable action — underlines on Ctrl-hover).
+**Default shortcuts** (all rebindable in settings): `Ctrl+S` save · `Ctrl+O` open · `Ctrl+,` settings · `Ctrl+F` find/replace · `Ctrl+Shift+F` project search · `Ctrl+Space` force completion · `F12` go-to-def · `F2` rename · `Ctrl+.` quick-fix / context action · `Ctrl+Shift+M` problems panel · `Ctrl+Shift+B` project scan · `Alt+Home` docs overlay (`Esc` closes) · `Ctrl+/` (or double-tap `Ctrl`) toggle line/block comment · `Alt+Left`/`Alt+Right` navigate back/forward · `Alt+Up`/`Alt+Down` move line/selection up/down. Also: **Ctrl+click** an identifier to go to its definition (hardcoded mouse gesture, not a rebindable action — underlines on Ctrl-hover).
 
 ---
 

@@ -1549,6 +1549,10 @@ func _dispatch_shortcut(action: StringName) -> void:
 			_jump_to_history(true)
 		ShortcutActions.NAVIGATE_FORWARD:
 			_jump_to_history(false)
+		ShortcutActions.MOVE_LINE_UP:
+			_move_lines_active(LineMover.UP)
+		ShortcutActions.MOVE_LINE_DOWN:
+			_move_lines_active(LineMover.DOWN)
 
 ## Returns true on the second of two quick lone-Ctrl taps (the double-Ctrl comment gesture). Any
 ## non-Ctrl key — including a Ctrl+<key> combo — breaks the chord so real shortcuts aren't eaten.
@@ -1569,6 +1573,10 @@ func _detect_double_ctrl(key: InputEventKey) -> bool:
 func _toggle_comment_active() -> void:
 	if _active_group.active_view != null:
 		_active_group.active_view.toggle_comment()
+
+func _move_lines_active(direction: int) -> void:
+	if _active_group.active_view != null:
+		_active_group.active_view.move_lines(direction)
 
 ## Ctrl+.: the context action. Collects every fix available at the caret (lint auto-fixes for the
 ## line + match-case fill) and applies it directly when there's exactly one, or pops a menu when

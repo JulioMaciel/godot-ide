@@ -17,6 +17,27 @@ when in doubt, `CLAUDE.md` reflects the current standing decision.
 
 ---
 
+## 2026-06-22 — Move line / selection up & down (Alt+Up / Alt+Down)
+
+Added the common IDE gesture: move the focused line — or the whole selected block — one row up/down,
+swapping with the adjacent line, selection following.
+
+- **Pure logic** in `features/line_mover.gd` (`LineMover`): `move(lines, from, to, direction)` →
+  `{lines, from, to}` (the full new arrangement + the block's new range) or `{}` at a buffer boundary /
+  invalid range. `UP`/`DOWN` = -1/+1. Fully unit-tested (`tests/unit/line_mover_test.gd`, 8 cases incl.
+  boundaries, multi-line block order, round-trip).
+- **View** `CodeEditorView.move_lines(direction)`: derives the target block from the selection via the
+  existing `CommentToggle.selection_range` (caret line, or selection with the trailing col-0 line
+  excluded), refuses a move whose swap window overlaps a read-only trait mirror, then re-sets only the
+  changed window with `set_line` (no scroll jump) and shifts the caret/selection by `direction`. Reported
+  as an edit (tab/auto-save/lint react).
+- **Rebindable shortcuts** `MOVE_LINE_UP` / `MOVE_LINE_DOWN` (defaults Alt+Up / Alt+Down), dispatched in
+  `editor_shell._dispatch_shortcut` → `_move_lines_active`. Sits alongside the existing Alt+Left/Right
+  navigate actions (no conflict). Docs-overlay entry added under `EDITOR`.
+- Verified: parse check clean, full suite 614/614, EXE rebuilt.
+
+---
+
 ## 2026-06-22 — Duplicate-member diagnostic (same-class name collision → error)
 
 Added an in-process lint that flags two members declared with the **same name in the same class

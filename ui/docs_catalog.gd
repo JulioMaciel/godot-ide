@@ -169,6 +169,9 @@ static func entries() -> Array[DocEntry]:
 	e.append(DocEntry.new(EDITOR, "Toggle comment",
 		"Ctrl+/ comments or uncomments the selection (or current line). A double-tap of Ctrl does the same; a gutter affordance appears on the focused line.",
 		"Ctrl+/   ·   Ctrl Ctrl"))
+	e.append(DocEntry.new(EDITOR, "Move line up / down",
+		"Alt+Up / Alt+Down moves the current line — or the whole selected block — one row up or down, swapping it with the neighbour; the selection follows. Both rebindable in settings.",
+		"Alt+Up  /  Alt+Down"))
 	e.append(DocEntry.new(EDITOR, "Split editor groups",
 		"Drag a tab onto the centre of another panel to move it there, or onto an edge to split that panel — work in side-by-side or stacked groups. The split layout is restored next session.",
 		"drag tab → left/right edge = split  ·  centre = move"))

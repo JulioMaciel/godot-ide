@@ -1185,6 +1185,50 @@ func toggle_comment() -> void:
 	document.is_modified = true
 	text_edited.emit(document)
 
+## Moves the focused line — or the whole selected block — one row up (direction = LineMover.UP) or
+## down (LineMover.DOWN), swapping it with the adjacent line; the caret/selection follow the block.
+## Driven by the rebindable Alt+Up / Alt+Down shortcuts. Reported as an edit so the tab/auto-save/lint
+## react; a move that would touch a read-only trait-mirror line (block or its swap partner) is refused.
+func move_lines(direction: int) -> void:
+	if document == null:
+		return
+	var target := CommentToggle.selection_range(has_selection(), get_caret_line(),
+		get_selection_from_line(), get_selection_to_line(), get_selection_to_column())
+	# The block plus the single adjacent line it swaps with must all be outside any read-only mirror.
+	var span_lo := target.x if direction == LineMover.DOWN else target.x - 1
+	var span_hi := target.y + 1 if direction == LineMover.DOWN else target.y
+	if _traits_enabled() and _range_in_mirror(span_lo, span_hi):
+		DebugLog.line("[move-line] read-only mirror — edit the trait source")
+		return
+	var lines := PackedStringArray()
+	for i in get_line_count():
+		lines.append(get_line(i))
+	var result := LineMover.move(lines, target.x, target.y, direction)
+	if result.is_empty():
+		return  # already at the buffer boundary
+	var new_lines: PackedStringArray = result.lines
+	# Capture caret/selection columns to re-apply after the line indices shift by `direction`.
+	var had_selection := has_selection()
+	var sel_from_line := get_selection_from_line()
+	var sel_from_col := get_selection_from_column()
+	var sel_to_line := get_selection_to_line()
+	var sel_to_col := get_selection_to_column()
+	var caret_col := get_caret_column()
+	_suppress_text_signal = true
+	for i in range(span_lo, span_hi + 1):
+		set_line(i, new_lines[i])  # only the swap window changed; everything else stays put
+	if had_selection:
+		select(sel_from_line + direction, sel_from_col, sel_to_line + direction, sel_to_col)
+	else:
+		var new_line := get_caret_line() + direction
+		set_caret_line(new_line)
+		set_caret_column(clampi(caret_col, 0, get_line(new_line).length()))
+	_suppress_text_signal = false
+	_refresh_mirror_ranges()
+	document.text = text
+	document.is_modified = true
+	text_edited.emit(document)
+
 func _range_in_mirror(from_line: int, to_line: int) -> bool:
 	for i in range(from_line, to_line + 1):
 		for range_lines in _mirror_ranges:
