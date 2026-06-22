@@ -17,6 +17,46 @@ when in doubt, `CLAUDE.md` reflects the current standing decision.
 
 ---
 
+## 2026-06-21 — hover/navigation IDE batch (the four follow-ups to the type card)
+
+Built the follow-ups flagged by the type-card entry below, all reusing the engine's existing type
+resolution. Each shipped as its own green commit.
+
+- **Member-type hover for project types.** `CompletionEngine.member_symbol_at` resolves `receiver.member`
+  to a project member descriptor `{name, kind, type, value, owner}` by walking the receiver's project
+  extends chain (`_project_member`) and stopping at the engine base — so a user member shows its real
+  type/owner instead of `native_symbol_at`'s pre-existing "point at the native base" fallback. `self.`
+  checks the current file's own members first. The shell's hover provider tries it **before**
+  `native_symbol_at` (engine members still get their rich doc card). `LocalSymbolCard` gained an optional
+  `Owner.` prefix.
+- **Doc comments in the hover card.** `_doc_comment_above(lines, decl_line)` gathers the contiguous `##`
+  block above a var/const/member declaration; `LocalSymbolCard` renders it as prose via `DocMarkup.to_rtl`
+  (same path engine cards use), capped to stay a teaser.
+- **Inlay type hints.** `ui/inlay_hint_renderer.gd` (`InlayHintRenderer`, sibling to `DocCommentRenderer`)
+  paints a faint `: Type` after each visible inferred `var x := expr` whose type resolves. Decoupled like
+  the hover provider: the view forwards an engine-bound provider (`CompletionEngine.inferred_decl_type`,
+  the read-only twin of `rewrite_untyped_declaration`); per-visible-line in `_draw`, no whole-file
+  recompute. Gated by `editor/inlay_type_hints` (default on). Coexists with auto-type-by-value (which
+  rewrites the line on line-left → then it's explicit → no hint).
+- **Ctrl-hover go-to-definition.** Holding Ctrl + moving over a linkable identifier underlines it
+  (`ui/ctrl_link_overlay.gd`, `CtrlLinkOverlay`) and shows a pointing-hand cursor; Ctrl-click jumps.
+  `CodeEditorView` tracks the mouse/Ctrl in `_gui_input` (motion + ctrl-click + ctrl-release), computes
+  the word span (static `word_span`, unit-tested), and re-queries the engine only when crossing to a new
+  identifier (span cache). Linkability (`_link_target_at`) and the jump (`go_to_definition_requested` →
+  shared `_go_to_definition_at`, also used by F12) are decoupled provider/signal pairs the shell binds.
+- **Signature help.** `CompletionEngine.signature_at` parses the enclosing call (forward scan skipping
+  string/`#` regions to count the active arg), resolves the function (current file → self-base chain →
+  project receiver), and returns `{name, params, return_type, active}`. `ui/signature_help.gd`
+  (`SignatureHelp`, a `top_level`, mouse-ignore `PanelContainer`) floats above the caret with the active
+  param highlighted (`features/signature_label.gd`, `SignatureLabel`). The shell updates it on
+  caret-moved/edited and hides it on tab/group switch (`_set_active_group`). Gated by
+  `editor/signature_help`. **Engine-method signatures aren't covered** (only GDScript source functions) —
+  the open follow-up.
+
+GOTCHA recorded: `CodeEdit.get_rect_at_line_column` returns a **Rect2i**, so `Transform2D * rect.position`
+is a parse error (`Transform2D * Vector2i`) — wrap in `Vector2(...)`. Caught by the post-edit stderr scan
+(the shell parse-failed while the engine/pure tests still passed green).
+
 ## 2026-06-21 — hover a local var/const/parameter → type card
 
 User request: hovering a variable or constant should show its type, like Rider/VSCode. The hover

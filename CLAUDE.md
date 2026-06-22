@@ -151,15 +151,15 @@ Standalone Godot 4.6 app; **pure GDScript**; code intelligence is our **own in-p
 - `theme/` — `ThemeProvider` (Rider/Darcula-inspired dark palette), `GdScriptHighlighterFactory`, `SyntaxColors` resolver, `diagnostic_icons`.
 - `documents/` — `EditorDocument` (data), `DocumentStore` (open-set source of truth), `DocumentSaver` (file write).
 - `intel/` — the completion/intel engine (all runtime introspection, synchronous, no editor): `ClassDbIndex`, `BuiltinTypeMembers`, `ProjectClassIndex`, `DocumentScanner`, `TypeResolver`, `CompletionEngine` (orchestrator; also `native_symbol_at` → the engine-doc target for F12/hover), `CompletionItem` (+ mapper), `variant_type_names`, the engine-docs model (`doc_xml_source` parses the bundled Godot doc XML into `class_doc_page` / `class_member_doc`), and trait parsing (`trait_block` / `trait_block_parser` / `trait_index`).
-- `features/` — controllers (Nodes) + pure helpers: completion, auto-save, auto-type, auto-format/spacing, find/search, diagnostics (`gdscript_checker`, `diagnostic_parser`, `gd_linter`, `shadow_lint`, `diagnostics_controller`, `quick_fix` / `signal_call_fix`, `trait_collision`, `project_diagnostics_runner`), traits (`trait_mirror` / `trait_sync` / `trait_controller`), sugar (`match_fill`, `new_line_sugar`, `enum_strenum_convert`, `var_value_sugar` + `vector_literal_sugar`, string-enum, return-type forcing: `return_type_sugar` / `return_defaults` / `return_inserter` / `return_type_catalog` + customizable picker layout `return_type_layout` / `return_type_layout_store`), `editor_group_tree`, engine-doc rendering (`doc_markup` = Godot doc-markup→RichTextLabel BBCode, `doc_page_render` → doc-tab BBCode, `symbol_card` → engine-symbol hover BBCode, `local_symbol_card` → hover type card for a local var/const/parameter), doc-comment rich-text (`doc_comment_markup` / `doc_comment_segment`, rendered by `ui/doc_comment_renderer`).
-- `ui/` — `CodeEditorView` (a `CodeEdit` per doc), `DocPageView` (read-only rich-text doc tab), `EditorGroup` (split-panel leaf), `TabStrip`, `ProjectFileTree`, `StatusBar`; panels (`settings_panel`, `find_bar`, `search_panel`, `problems_panel`, `docs_overlay`); dialogs (`PopupWindow` base + rename / file-name / color-picker / return-type-list editor, the latter's `Tree` backed by the drag-and-drop `ReturnTypeTree` subclass); context menus (tab / file / editor / quick-fix / return-type picker).
+- `features/` — controllers (Nodes) + pure helpers: completion, auto-save, auto-type, auto-format/spacing, find/search, diagnostics (`gdscript_checker`, `diagnostic_parser`, `gd_linter`, `shadow_lint`, `diagnostics_controller`, `quick_fix` / `signal_call_fix`, `trait_collision`, `project_diagnostics_runner`), traits (`trait_mirror` / `trait_sync` / `trait_controller`), sugar (`match_fill`, `new_line_sugar`, `enum_strenum_convert`, `var_value_sugar` + `vector_literal_sugar`, string-enum, return-type forcing: `return_type_sugar` / `return_defaults` / `return_inserter` / `return_type_catalog` + customizable picker layout `return_type_layout` / `return_type_layout_store`), `editor_group_tree`, engine-doc rendering (`doc_markup` = Godot doc-markup→RichTextLabel BBCode, `doc_page_render` → doc-tab BBCode, `symbol_card` → engine-symbol hover BBCode, `local_symbol_card` → hover type card for a local var/const/parameter or project member, `signature_label` → parameter-hint BBCode), doc-comment rich-text (`doc_comment_markup` / `doc_comment_segment`, rendered by `ui/doc_comment_renderer`).
+- `ui/` — `CodeEditorView` (a `CodeEdit` per doc) + its draw-only overlays (`doc_comment_renderer`, `inlay_hint_renderer` = end-of-line `: Type` on inferred decls, `ctrl_link_overlay` = Ctrl-hover go-to-def underline); `DocPageView` (read-only rich-text doc tab), `EditorGroup` (split-panel leaf), `TabStrip`, `ProjectFileTree`, `StatusBar`; panels (`settings_panel`, `find_bar`, `search_panel`, `problems_panel`, `docs_overlay`, `signature_help` = floating parameter hint); dialogs (`PopupWindow` base + rename / file-name / color-picker / return-type-list editor, the latter's `Tree` backed by the drag-and-drop `ReturnTypeTree` subclass); context menus (tab / file / editor / quick-fix / return-type picker).
 - `main/` — `editor_shell.gd` / `.tscn`: the thin coordinator (`run/main_scene`).
 
 **Code intelligence behaviour:** members resolve up the `extends` chain (user → user → … → ClassDB; `class_name` with no `extends` defaults to `RefCounted`). Source comes from **live open buffers** via a text provider, so unsaved edits complete immediately. Member access resolves the receiver as a **chain**, hop-by-hop, to the final type's members.
 
 **Startup:** opens `EditorShell.DEFAULT_PROJECT_DIR` and restores the previous session (open files, active tab, per-file caret, and split layout).
 
-**Default shortcuts** (all rebindable in settings): `Ctrl+S` save · `Ctrl+O` open · `Ctrl+,` settings · `Ctrl+F` find/replace · `Ctrl+Shift+F` project search · `F12` go-to-def · `F2` rename · `Ctrl+.` quick-fix / context action · `Ctrl+Shift+M` problems panel · `Ctrl+Shift+B` project scan · `Alt+Home` docs overlay (`Esc` closes) · `Ctrl+/` (or double-tap `Ctrl`) toggle line/block comment.
+**Default shortcuts** (all rebindable in settings): `Ctrl+S` save · `Ctrl+O` open · `Ctrl+,` settings · `Ctrl+F` find/replace · `Ctrl+Shift+F` project search · `F12` go-to-def · `F2` rename · `Ctrl+.` quick-fix / context action · `Ctrl+Shift+M` problems panel · `Ctrl+Shift+B` project scan · `Alt+Home` docs overlay (`Esc` closes) · `Ctrl+/` (or double-tap `Ctrl`) toggle line/block comment. Also: **Ctrl+click** an identifier to go to its definition (hardcoded mouse gesture, not a rebindable action — underlines on Ctrl-hover).
 
 ---
 
@@ -217,7 +217,14 @@ Standalone Godot 4.6 app; **pure GDScript**; code intelligence is our **own in-p
   `.`/`=`/word chars. For type-hint slots it explicitly re-requests on `:` (gated by
   `_re_type_hint_colon`) so a stale popup is replaced by types-only.
 - RMB is handled in `CodeEditorView._gui_input`; `context_menu_enabled = false`
-  disables CodeEdit's built-in menu in favour of ours.
+  disables CodeEdit's built-in menu in favour of ours. Mouse **motion** + ctrl-click are also handled
+  there (Ctrl-hover go-to-def); a draw-only overlay child draws the underline (see the overlay pattern
+  in `doc_comment_renderer` / `inlay_hint_renderer` / `ctrl_link_overlay`: `mouse_filter = IGNORE`,
+  `PRESET_FULL_RECT`, redraw on caret/scroll/resize/text).
+- **`CodeEdit.get_rect_at_line_column` returns a `Rect2i`** (integer) — `rect.position` is `Vector2i`, so
+  `get_global_transform() * rect.position` is a **parse error** (`Transform2D * Vector2i`). Wrap it:
+  `transform * Vector2(rect.position)`. (Bit us positioning the signature-help popup; the post-edit
+  stderr scan caught the shell parse-fail while pure tests still passed.)
 - A plain `Window` has **no built-in Escape-to-close** — extend
   `ui/popup_window.gd` (`PopupWindow`).
 - **`TabBar` has NO per-tab font-colour API** (only `set_tab_title`/`set_tab_icon`/…). To show a
@@ -290,11 +297,14 @@ settings + rebindable shortcuts · the typing-assistance batch · find/replace +
 project search + go-to-def (F12) + rename (F2) · diagnostics (compiler + lint +
 quick-fix + batch scan) · docs overlay (Alt+Home) · engine documentation (F12 →
 bundled-prose rich-text doc tab + hover doc card; classes/builtins/globals) · file-explorer tools ·
-syntax-colour customization · multi-panel split editor groups · in-repo test
-harness + pure-logic-core unit suite (see Testing section).
+syntax-colour customization · multi-panel split editor groups · **hover type cards** (local
+var/const/param + project member, with `##` doc-comment prose) · **inlay type hints** (inferred decls) ·
+**Ctrl-hover/click go-to-definition** · **signature help** (param hints in calls; GDScript-source funcs) ·
+in-repo test harness + pure-logic-core unit suite (see Testing section).
 
 **Forward-looking candidates:** `TODO.md`.
 
 **Open follow-ups** (in `DEVLOG.md`): trait conformance check (Option B),
 orphan/rename handling of dangling trait mirrors, a multi-panel drop-zone highlight,
-and in-strip tab reorder by drag.
+in-strip tab reorder by drag, and **engine-method signature help** (signature_at covers
+only GDScript-source functions; engine methods would need ClassDB `MethodInfo` args).
