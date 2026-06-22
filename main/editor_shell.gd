@@ -32,6 +32,7 @@ var _show_hidden_button: Button
 
 var _engine: CompletionEngine
 var _completion: CompletionController
+var _signature_help: SignatureHelp
 var _auto_type: AutoTypeController
 var _auto_save: AutoSaveController
 var _auto_format: AutoFormatController
@@ -396,6 +397,8 @@ func _setup_intel() -> void:
 	_engine.set_project(DEFAULT_PROJECT_DIR)
 	_completion = CompletionController.new(_engine)
 	_auto_type = AutoTypeController.new(_engine)
+	_signature_help = SignatureHelp.new()
+	add_child(_signature_help)
 
 ## Lets the completion engine read live (unsaved) text from open tabs; "" means
 ## the file is not open, so the engine falls back to disk.
@@ -436,6 +439,8 @@ func _set_active_group(group: EditorGroup) -> void:
 	if group == null:
 		return
 	_active_group = group
+	if _signature_help != null:
+		_signature_help.hide_help()  # a tab/group switch invalidates the hint's position + context
 	if group.active_view != null:
 		_status_bar.set_caret_position(group.active_view.get_caret_line(), group.active_view.get_caret_column())
 
@@ -660,6 +665,7 @@ func _on_view_caret_moved(doc: EditorDocument, line: int, column: int) -> void:
 	# Feed every caret move to the tracker: it follows small moves and records a back-history entry on
 	# a large same-file jump (e.g. click far away / Page Down / go-to-def in the same file).
 	_nav.note(doc.path, Vector2i(line, column))
+	_update_signature_help()
 
 func _on_view_edited(doc: EditorDocument) -> void:
 	if doc.path == _active_group.preview_path:
@@ -667,6 +673,27 @@ func _on_view_edited(doc: EditorDocument) -> void:
 	# Defer all validation to when the user settles on the line (see `_on_view_line_left`), so the
 	# Problems panel doesn't churn over half-typed code.
 	_unvalidated[doc.path] = true
+	_update_signature_help()
+
+## Refreshes the floating parameter hint for the active view's caret: shows the enclosing call's
+## signature (active arg highlighted) or hides when the caret isn't inside a resolvable call. Driven by
+## caret moves + edits; the popup is non-focus-stealing so typing continues underneath.
+func _update_signature_help() -> void:
+	if _signature_help == null:
+		return
+	var view := _active_group.active_view
+	if view == null or view.document == null \
+			or not Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.SIGNATURE_HELP, true):
+		_signature_help.hide_help()
+		return
+	var line := view.get_caret_line()
+	var column := view.get_caret_column()
+	var sig := _engine.signature_at(view.text, line, column)
+	if sig.is_empty():
+		_signature_help.hide_help()
+		return
+	var caret_rect := view.get_rect_at_line_column(line, column)
+	_signature_help.show_for(sig, view.get_global_transform() * Vector2(caret_rect.position))
 
 ## Validation runs when the caret leaves the edited line or the view loses focus (both raise
 ## `line_left`) — never while typing. No-op until the doc actually has pending edits.

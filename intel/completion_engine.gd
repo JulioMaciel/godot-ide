@@ -32,6 +32,8 @@ static var _re_new := RegEx.create_from_string("^([A-Za-z_][\\w.]*)\\.new\\s*\\(
 static var _re_match_header := RegEx.create_from_string("^\\s*match\\s+(.+):\\s*$")
 # A `func name(` declaration line; group 1 is the function name (for the enclosing-func lookup).
 static var _re_func_decl := RegEx.create_from_string("^\\s*(?:static\\s+)?func\\s+([A-Za-z_]\\w*)\\s*\\(")
+# The trailing identifier of a region (the called function's name, before its `(`).
+static var _re_trailing_ident := RegEx.create_from_string("([A-Za-z_]\\w*)$")
 
 var _project_index := ProjectClassIndex.new()
 var _static_pool: Array[CompletionItem] = []
@@ -401,6 +403,93 @@ func _member_kind_label(kind: int) -> String:
 		CompletionItem.Kind.ENUM: return "enum"
 		CompletionItem.Kind.CLASS: return "class"
 		_: return "variable"
+
+# --- Signature help (parameter hints inside a call) -------------------------
+
+## Resolves the call enclosing the caret to a signature descriptor for the help popup:
+## {name, params: Array[{name, type}], return_type, active}. {} when the caret isn't inside a
+## `name(...)` argument list, or the called function (a user/project/self function) can't be resolved.
+## Engine-method signatures aren't covered yet — only GDScript source functions.
+func signature_at(text: String, line: int, column: int) -> Dictionary:
+	var lines := text.split("\n")
+	if line < 0 or line >= lines.size():
+		return {}
+	var ctx := _call_context(lines[line], column)
+	if ctx.is_empty():
+		return {}
+	var sig := _resolve_function(text, ctx.receiver, ctx.name)
+	if sig.is_empty():
+		return {}
+	var params: Array[Dictionary] = sig.params
+	return {name = ctx.name, params = params, return_type = sig.return_type,
+		active = clampi(ctx.active, 0, maxi(0, params.size() - 1))}
+
+## The innermost call enclosing `column` on `line_text`: {name, receiver, active} or {} when the nearest
+## unclosed bracket left of the caret isn't a call paren. A forward scan skips string / `#`-comment
+## regions so their parens/commas don't miscount the active argument.
+func _call_context(line_text: String, column: int) -> Dictionary:
+	var limit := mini(column, line_text.length())
+	var open_stack: Array[Dictionary] = []
+	var in_str := false
+	var quote := ""
+	for i in limit:
+		var ch := line_text[i]
+		if in_str:
+			if ch == quote:
+				in_str = false
+		elif ch == "\"" or ch == "'":
+			in_str = true
+			quote = ch
+		elif ch == "#":
+			break
+		elif ch == "(" or ch == "[" or ch == "{":
+			open_stack.append({ch = ch, commas = 0, pos = i})
+		elif ch == ")" or ch == "]" or ch == "}":
+			if not open_stack.is_empty():
+				open_stack.pop_back()
+		elif ch == "," and not open_stack.is_empty():
+			open_stack[open_stack.size() - 1].commas += 1
+	if open_stack.is_empty():
+		return {}
+	var top: Dictionary = open_stack[open_stack.size() - 1]
+	if top.ch != "(":
+		return {}  # innermost open bracket is a [ or { literal, not a call
+	var region := line_text.substr(0, top.pos).rstrip(" \t")
+	var nm := _re_trailing_ident.search(region)
+	if nm == null:
+		return {}  # no callable name before the `(` (e.g. a grouping paren)
+	return {name = nm.get_string(1), receiver = _chain_expression(region), active = top.commas}
+
+## {params, return_type} for the function `name` called on `receiver` ("" = bare/self), or {}.
+func _resolve_function(text: String, receiver: String, name: String) -> Dictionary:
+	if receiver.is_empty():
+		var here := _current_file_func(text, name)
+		return here if not here.is_empty() else _project_func(_self_base(text), name)
+	var receiver_type := _self_base(text) if receiver == "self" else _expression_type(text, receiver)
+	return _project_func(receiver_type, name) if not receiver_type.is_empty() else {}
+
+func _current_file_func(text: String, name: String) -> Dictionary:
+	if not DocumentScanner.has_func(text, name):
+		return {}
+	return {params = DocumentScanner.func_params(text, name), return_type = DocumentScanner.func_return_type(text, name)}
+
+## Walks a project type and its project ancestors for the file declaring `func name`. {} once the walk
+## reaches an engine base (engine-method signatures aren't covered yet).
+func _project_func(type_name: String, name: String) -> Dictionary:
+	var current := type_name
+	var visited: Dictionary[String, bool] = {}
+	while not current.is_empty() and not visited.has(current):
+		visited[current] = true
+		var path := _project_index.path_of(current)
+		if path.is_empty():
+			return {}
+		var source := _source_text(path)
+		if DocumentScanner.has_func(source, name):
+			return {params = DocumentScanner.func_params(source, name), return_type = DocumentScanner.func_return_type(source, name)}
+		current = DocumentScanner.extends_base(source)
+		if current.is_empty():
+			current = _IMPLICIT_BASE
+	return {}
 
 ## True when `name` is an engine class (ClassDB) that isn't shadowed by a project `class_name`.
 func _is_native_class(name: String) -> bool:

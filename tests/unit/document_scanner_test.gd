@@ -88,6 +88,18 @@ func test_func_params_absent_func_is_empty() -> void:
 	assert_empty(DocumentScanner.func_params("func other():\n\tpass", "apply"))
 
 
+func test_has_func_distinguishes_missing_from_no_params() -> void:
+	var text := "func ready():\n\tpass\nfunc other():\n\tpass"
+	assert_true(DocumentScanner.has_func(text, "ready"))    # exists, zero params
+	assert_false(DocumentScanner.has_func(text, "missing"))
+
+
+func test_func_return_type() -> void:
+	var text := "func a() -> Vector2:\n\tpass\nfunc b():\n\tpass"
+	assert_eq(DocumentScanner.func_return_type(text, "a"), "Vector2")
+	assert_eq(DocumentScanner.func_return_type(text, "b"), "")   # untyped return
+
+
 func test_strenum_hint_reads_doccomment() -> void:
 	var text := "## @strenum mode: Enums.Quality\nfunc apply(mode: StringName) -> void:\n\tpass"
 	assert_eq(DocumentScanner.strenum_hint(text, "apply", "mode"), "Enums.Quality")

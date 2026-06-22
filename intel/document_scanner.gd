@@ -208,6 +208,24 @@ static func func_params(text: String, func_name: String) -> Array[Dictionary]:
 			return _parse_params(m.get_string(1))
 	return []
 
+## True when the document declares `func func_name` (distinguishes "no such function" from a real
+## function that happens to take no parameters — both give func_params == []).
+static func has_func(text: String, func_name: String) -> bool:
+	var re := RegEx.create_from_string("^\\s*(?:static\\s+)?func\\s+" + func_name + "\\b")
+	for line in text.split("\n"):
+		if re.search(line) != null:
+			return true
+	return false
+
+## The declared return type of `func_name` (`-> Type`), or "" when it's untyped or not found.
+static func func_return_type(text: String, func_name: String) -> String:
+	var re := RegEx.create_from_string("^\\s*(?:static\\s+)?func\\s+" + func_name + "\\s*\\(.*\\)\\s*->\\s*([A-Za-z_][\\w.]*)")
+	for line in text.split("\n"):
+		var m := re.search(line)
+		if m != null:
+			return m.get_string(1)
+	return ""
+
 static func _parse_params(list: String) -> Array[Dictionary]:
 	var result: Array[Dictionary] = []
 	for token in _split_top_level(list, ","):
