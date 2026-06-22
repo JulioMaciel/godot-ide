@@ -17,6 +17,59 @@ when in doubt, `CLAUDE.md` reflects the current standing decision.
 
 ---
 
+## 2026-06-22 — Per-file emoji icons + customizable tab labels
+
+**Why.** The user wanted to attach an icon to any file and have it show on its tab and in the file
+panel — but with "no custom png or svg, just the default ones accepted on most web textfields" (i.e.
+**emoji**), set from the tab's right-click menu. They also wanted to choose, **per tab**, how the
+label is composed: icon-only, name-only, both, or icon + a shortened name. The script editor itself is
+left untouched for now.
+
+**Mechanism — emoji as label text, no Texture.** No custom asset pipeline: the app uses Godot's
+built-in default font (no `default_font` in `theme/theme_provider.gd`), and the existing `📌`/`•` tab
+markers already proved emoji render as plain text. So an icon is just an emoji **string prefixed into
+the label** — tabs and the `Tree` both render it. The class-colour swatch (`set_tab_icon`) is
+untouched; the emoji lives in the title text alongside it.
+
+**Persistence (mirrors `FolderColorStore`).** Two static, Settings-backed stores under the `file_tree`
+section: `core/file_icon_store.gd` (`FileIconStore`, key `file_icons` → JSON path→emoji) and
+`core/tab_label_mode_store.gd` (`TabLabelModeStore`, key `tab_label_modes` → JSON path→mode int;
+default `TabLabelFormatter.Mode.BOTH`). Both expose `rename(src,dest)` so a file move/rename keeps its
+icon + mode attached; the shell calls them in `_relocate_file` (migrate) and `_delete_file` (clear).
+New keys added to `SettingsKeys` (`FILE_ICONS`, `TAB_LABEL_MODES`).
+
+**Pure label composer.** `features/tab_label_formatter.gd` (`TabLabelFormatter`) owns the label `Mode`
+enum (`NAME`/`ICON`/`BOTH`/`ICON_SHORT`) and is the single source of truth for the title string:
+`compose(name, icon, mode, pinned, modified)` builds the label portion per mode (icon-requiring modes
+fall back to the full name when no icon is set, so a tab is never blank) then prepends the `📌`/`•`
+markers (modified outermost, matching the old ordering). `initials(name)` makes the "short name" =
+snake_case / case-boundary initials, lowercased (`player_controller`→`pc`, `EditorShell`→`es`,
+`main`→`m`). Pure (no Settings/UI), so it's unit-tested directly.
+
+**UI.** `ui/icon_picker_dialog.gd` (`IconPickerDialog`, extends `PopupWindow`, mirrors
+`FileNameDialog`/`ColorPickerDialog`): a grid of curated code-relevant emoji buttons (`PALETTE`) that
+fill a `LineEdit` you can also type/paste into (Win+. ), capped at 8 chars; emits `submitted(icon)`.
+`TabContextMenu` gained `SET_ICON`/`REMOVE_ICON` (Remove only shown when an icon exists) and a **"Tab
+Label" submenu** — a child `PopupMenu` (`add_submenu_node_item`) of four `add_radio_check_item`s with
+the file's current mode checked; submenu ids are `LABEL_*` actions forwarded through `action_chosen`
+(`TabContextMenu.mode_for(action)` maps them to `TabLabelFormatter.Mode`).
+
+**Rendering.** `TabStrip._title_for` now delegates to `TabLabelFormatter.compose(...)`, reading
+`FileIconStore.icon_of` + `TabLabelModeStore.mode_of` statically (as `ProjectFileTree` reads
+`FolderColorStore`); new `refresh_title(doc)` re-applies it after an icon/mode change (`update_modified`
+now just calls it). `ProjectFileTree` prefixes the icon onto leaf text in `_populate` (via `_leaf_text`)
+and gained an in-place `relabel()` (mirrors `recolor()`) that re-applies leaf labels without a disk
+rebuild — the tree always shows icon + full name (not space-constrained like tabs). The shell's
+`_refresh_tab_label(path)` repaints the tab in every managed group that has the file open (covers a
+split showing it twice) plus the tree row.
+
+**Tests.** `file_icon_store_test` / `tab_label_mode_store_test` (set/get/clear/rename/persist, isolated
+temp config), `tab_label_formatter_test` (every mode × icon/no-icon, markers, initials cases),
+plus extensions to `tab_strip_test` (`refresh_title` icon + ICON_SHORT) and `project_file_tree_test`
+(icon prefix + `relabel`). Full suite green (653 passed); parse check clean; EXE rebuilt (108.5 MB).
+
+---
+
 ## 2026-06-22 — Strenum rework: folder-based standalone files + dedicated tabs panel
 
 **Why.** Strenums used to come in two shapes — a global `class_name` holder and inner-class

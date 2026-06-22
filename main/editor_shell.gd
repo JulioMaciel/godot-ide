@@ -15,6 +15,8 @@ var _tree: EditorGroupTree              # the split layout (N nestable editor gr
 var _active_group: EditorGroup          # the focused editor group; `.active_view` = the focused view
 var _context_group: EditorGroup         # the group whose tab menu is currently open
 var _tab_menu: TabContextMenu
+var _icon_dialog: IconPickerDialog       # the per-file emoji-icon picker (opened from the tab menu)
+var _pending_icon_path: String = ""      # the path the icon picker is currently editing
 var _file_tree: ProjectFileTree
 var _main_split: HSplitContainer        # left (file panel) | right (editor); autosize sets its offset
 var _file_menu: FileContextMenu
@@ -369,6 +371,9 @@ func _wire() -> void:
 	_tab_menu = TabContextMenu.new()
 	add_child(_tab_menu)
 	_tab_menu.action_chosen.connect(_on_tab_action)
+	_icon_dialog = IconPickerDialog.new()
+	add_child(_icon_dialog)
+	_icon_dialog.submitted.connect(_on_icon_submitted)
 	_editor_menu = EditorContextMenu.new()
 	add_child(_editor_menu)
 	_editor_menu.bulk_chosen.connect(_on_bulk_color)
@@ -903,7 +908,8 @@ func _on_tab_context(path: String, screen_pos: Vector2, group: EditorGroup) -> v
 	if group.views.has(path):
 		group.views[path].grab_focus()
 	_context_group = group
-	_tab_menu.show_for(path, group.tab_strip.is_pinned(path), Vector2i(screen_pos))
+	_tab_menu.show_for(path, group.tab_strip.is_pinned(path), Vector2i(screen_pos), \
+		FileIconStore.has_icon(path), TabLabelModeStore.mode_of(path))
 
 ## Applies a tab context-menu action to the group whose menu was opened (`_context_group`). Bulk-close
 ## actions skip pinned tabs; "Close" closes the clicked tab regardless.
@@ -916,6 +922,16 @@ func _on_tab_action(action: TabContextMenu.Action, path: String) -> void:
 			var doc := group.store.get_document(path)
 			if doc != null:
 				group.tab_strip.set_pinned(doc, not group.tab_strip.is_pinned(path))
+		TabContextMenu.Action.SET_ICON:
+			_pending_icon_path = path
+			_icon_dialog.open("Tab Icon", "Icon for '%s':" % path.get_file(), FileIconStore.icon_of(path))
+		TabContextMenu.Action.REMOVE_ICON:
+			FileIconStore.clear(path)
+			_refresh_tab_label(path)
+		TabContextMenu.Action.LABEL_NAME, TabContextMenu.Action.LABEL_ICON, \
+		TabContextMenu.Action.LABEL_BOTH, TabContextMenu.Action.LABEL_ICON_SHORT:
+			TabLabelModeStore.set_mode(path, TabContextMenu.mode_for(action))
+			_refresh_tab_label(path)
 		TabContextMenu.Action.CLOSE:
 			_record_closed(path)
 			group.store.close(path)
@@ -934,6 +950,24 @@ func _on_tab_action(action: TabContextMenu.Action, path: String) -> void:
 				if not group.tab_strip.is_pinned(p):
 					_record_closed(p)
 					group.store.close(p)
+
+## The icon picker committed a (possibly empty) emoji for the path it was opened on; persist + repaint.
+func _on_icon_submitted(icon: String) -> void:
+	if _pending_icon_path.is_empty():
+		return
+	FileIconStore.set_icon(_pending_icon_path, icon)
+	_refresh_tab_label(_pending_icon_path)
+	_pending_icon_path = ""
+
+## Repaints a file's label everywhere it shows after its icon/mode changed: its tab in every group
+## that has it open (a split may show the same file twice) and its file-tree row. In-place — no disk
+## rebuild — so tree expand/scroll state survives.
+func _refresh_tab_label(path: String) -> void:
+	for group in _managed_groups():
+		var doc := group.store.get_document(path)
+		if doc != null:
+			group.tab_strip.refresh_title(doc)
+	_file_tree.relabel()
 
 func _on_folder_selected(dir: String) -> void:
 	# Build the class index before populating the tree, so file rows resolve their class colour on the
@@ -1051,6 +1085,8 @@ func _relocate_file(src: String, dest: String) -> void:
 		owner.store.close(src)
 	if DirAccess.rename_absolute(src, dest) != OK:
 		return
+	FileIconStore.rename(src, dest)        # keep the file's icon + label mode attached across the move
+	TabLabelModeStore.rename(src, dest)
 	_reindex_project()
 	if owner != null:
 		_open_new_tab(dest)
@@ -1074,6 +1110,8 @@ func _delete_file(path: String) -> void:
 	if owner != null:
 		owner.store.close(path)
 	DirAccess.remove_absolute(path)
+	FileIconStore.clear(path)              # drop the now-orphaned icon + label-mode overrides
+	TabLabelModeStore.clear(path)
 	_reindex_project()
 
 ## Re-points the project indexes and rebuilds the tree after a file-system change (same refresh the

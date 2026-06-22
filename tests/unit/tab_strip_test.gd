@@ -32,3 +32,27 @@ func test_refresh_icons_picks_up_new_colour() -> void:
 func test_no_resolver_leaves_tabs_iconless() -> void:
 	_strip.add_document(EditorDocument.new("res://a.gd", ""))
 	assert_null(_strip.get_tab_icon(0))
+
+
+# --- Emoji icon + per-file label mode (Settings-backed; node_test_case isolates the config) ---
+
+func test_tab_title_is_name_only_by_default() -> void:
+	_strip.add_document(EditorDocument.new("res://player_controller.gd", ""))
+	assert_eq(_strip.get_tab_title(0), "player_controller")  # no icon -> BOTH shows just the name
+
+
+func test_refresh_title_picks_up_a_new_icon() -> void:
+	var doc := EditorDocument.new("res://player_controller.gd", "")
+	_strip.add_document(doc)
+	FileIconStore.set_icon(doc.path, "🎮")
+	_strip.refresh_title(doc)
+	assert_eq(_strip.get_tab_title(0), "🎮 player_controller")  # default mode = BOTH
+
+
+func test_refresh_title_honours_icon_short_mode() -> void:
+	var doc := EditorDocument.new("res://player_controller.gd", "")
+	_strip.add_document(doc)
+	FileIconStore.set_icon(doc.path, "🎮")
+	TabLabelModeStore.set_mode(doc.path, TabLabelFormatter.Mode.ICON_SHORT)
+	_strip.refresh_title(doc)
+	assert_eq(_strip.get_tab_title(0), "🎮 pc")

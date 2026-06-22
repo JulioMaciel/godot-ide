@@ -55,3 +55,5 @@ const LSP_AUTOLAUNCH := &"autolaunch"
 const HIDDEN_PATHS := &"hidden_paths"      # PackedStringArray of user-hidden absolute paths
 const SHOW_HIDDEN_FILES := &"show_hidden_files"  # toggle: ignore the hidden-paths filter
 const FOLDER_COLORS := &"folder_colors"    # JSON dict: absolute folder path -> hex colour override
+const FILE_ICONS := &"file_icons"          # JSON dict: absolute file path -> emoji icon string
+const TAB_LABEL_MODES := &"tab_label_modes"  # JSON dict: absolute file path -> tab label mode (int)

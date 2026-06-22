@@ -182,17 +182,26 @@ func set_active(path: String) -> void:
 		current_tab = idx
 
 func update_modified(doc: EditorDocument) -> void:
+	refresh_title(doc)
+
+## Re-applies a tab's title from `_title_for` (after its icon, label mode, pin, or modified state
+## changed). No-op if the doc isn't in this strip.
+func refresh_title(doc: EditorDocument) -> void:
 	var idx := _paths.find(doc.path)
 	if idx != -1:
 		set_tab_title(idx, _title_for(doc))
 
+## Composes the tab title from the file's per-file emoji icon + label mode (read statically from the
+## stores, as ProjectFileTree reads FolderColorStore) plus pin/modified state. TabLabelFormatter owns
+## the actual string layout.
 func _title_for(doc: EditorDocument) -> String:
-	var label := doc.display_name()
-	if _pinned.has(doc.path):
-		label = "📌 " + label
-	if doc.is_modified:
-		return "• " + label
-	return label
+	return TabLabelFormatter.compose(
+		doc.display_name(),
+		FileIconStore.icon_of(doc.path),
+		TabLabelModeStore.mode_of(doc.path),
+		_pinned.has(doc.path),
+		doc.is_modified,
+	)
 
 func _on_tab_selected(idx: int) -> void:
 	if idx >= 0 and idx < _paths.size():

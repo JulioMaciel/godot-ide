@@ -86,6 +86,35 @@ func test_current_color_of_unknown_path_is_white() -> void:
 	assert_eq(_tree.current_color_of(ROOT + "/missing"), Color.WHITE)
 
 
+# --- Per-file emoji icon prefix on leaf rows ---
+
+func test_leaf_shows_icon_prefix() -> void:
+	FileIconStore.set_icon(ROOT + "/creature.gd", "🎮")
+	_tree.set_root(ROOT)
+	assert_eq(_find_leaf_by_path(ROOT + "/creature.gd").get_text(0), "🎮 creature")
+	assert_eq(_find_leaf("plain").get_text(0), "plain")  # no icon -> base name only
+
+
+func test_relabel_picks_up_new_icon_in_place() -> void:
+	_tree.set_root(ROOT)
+	assert_eq(_find_leaf("creature").get_text(0), "creature")  # no icon yet
+	FileIconStore.set_icon(ROOT + "/creature.gd", "🎮")
+	_tree.relabel()
+	assert_eq(_find_leaf_by_path(ROOT + "/creature.gd").get_text(0), "🎮 creature")
+
+
+func _find_leaf_by_path(path: String) -> TreeItem:
+	var root := _tree.get_root()
+	if root == null:
+		return null
+	var child := root.get_first_child()
+	while child != null:
+		if child.get_metadata(0) == path:
+			return child
+		child = child.get_next()
+	return null
+
+
 func _find_leaf(basename: String) -> TreeItem:
 	var root := _tree.get_root()
 	if root == null:

@@ -119,6 +119,29 @@ func recolor() -> void:
 	if root != null:
 		_recolor_children(root, 0)
 
+## Re-applies file-leaf labels (the per-file emoji icon prefix) in place — preserves expand/scroll/
+## selection state. Use after a file's icon changed; structural changes still go through refresh().
+func relabel() -> void:
+	var root := get_root()
+	if root != null:
+		_relabel_children(root)
+
+func _relabel_children(parent: TreeItem) -> void:
+	var child := parent.get_first_child()
+	while child != null:
+		var path := _path_of(child)
+		if path.is_empty():  # folder row — recurse
+			_relabel_children(child)
+		else:
+			child.set_text(0, _leaf_text(path, path.get_file().get_basename()))
+		child = child.get_next()
+
+## A file leaf's label: its emoji icon (when set) followed by the base name. The file tree always shows
+## icon + full name (it isn't space-constrained like the tabs, which honour a per-file label mode).
+func _leaf_text(path: String, basename: String) -> String:
+	var icon := FileIconStore.icon_of(path)
+	return icon + " " + basename if not icon.is_empty() else basename
+
 func _recolor_children(parent: TreeItem, depth: int) -> void:
 	var color := _DEPTH_COLORS[depth % _DEPTH_COLORS.size()]
 	var hidden_paths := HiddenPathsStore.hidden_paths()
@@ -242,7 +265,7 @@ func _populate(parent: TreeItem, dir_path: String, depth: int) -> void:
 					_populate(branch, full, depth + 1)
 				elif entry.get_extension() == SCRIPT_EXT:
 					var leaf := create_item(parent)
-					leaf.set_text(0, entry.get_basename())  # hide the redundant `.gd`
+					leaf.set_text(0, _leaf_text(full, entry.get_basename()))  # hide the redundant `.gd`
 					leaf.set_metadata(0, full)
 					leaf.set_custom_color(0, _leaf_color(full, color, is_hidden))
 		entry = dir.get_next()
