@@ -236,7 +236,7 @@ func _gui_input(event: InputEvent) -> void:
 		confirm_code_completion()
 		insert_text_at_caret(".")
 		accept_event()
-	elif (key.keycode == KEY_ENTER or key.keycode == KEY_KP_ENTER or key.keycode == KEY_TAB) and _try_commit_override():
+	elif (key.keycode == KEY_ENTER or key.keycode == KEY_KP_ENTER or key.keycode == KEY_TAB) and (_try_commit_postfix() or _try_commit_override()):
 		accept_event()
 	elif (key.keycode == KEY_ENTER or key.keycode == KEY_KP_ENTER) and get_code_completion_selected_index() < 0 and (_try_dict_key_scaffold() or _try_expand_trait() or _try_expand_strenum() or _try_add_return_type() or _try_expand_var_value()):
 		accept_event()
@@ -786,6 +786,44 @@ func _report_scaffold_edit() -> void:
 		document.text = text
 		document.is_modified = true
 		text_edited.emit(document)
+
+## When a postfix-template completion is selected (its `insert_text` carries the PostfixTemplate
+## SENTINEL), Enter/Tab rewrites the statement (`velocity.length().if` → `if velocity.length():`)
+## instead of inserting the option text. Only fires for a statement-start chain at the end of the
+## line; any other case is consumed gracefully (the typed text is left as-is, never the sentinel).
+## Returns true when it handled the commit.
+func _try_commit_postfix() -> bool:
+	var idx := get_code_completion_selected_index()
+	if idx < 0:
+		return false
+	var insert := String(get_code_completion_option(idx).get("insert_text", ""))
+	if not insert.begins_with(PostfixTemplate.SENTINEL):
+		return false
+	var id := insert.substr(PostfixTemplate.SENTINEL.length())
+	var line := get_caret_line()
+	var line_text := get_line(line)
+	var caret := get_caret_column()
+	var indent := _leading_ws(line_text)
+	if caret == line_text.length():
+		var dot := line_text.substr(0, caret).rfind(".")
+		if dot > indent.length():
+			var receiver := PostfixTemplate.trailing_receiver(line_text.substr(0, dot))
+			# Statement-start chain only: the receiver must begin right after the indent.
+			if not receiver.is_empty() and dot - receiver.length() == indent.length():
+				var result := PostfixTemplate.expand(receiver, id)
+				if not result.is_empty():
+					_suppress_text_signal = true
+					cancel_code_completion()
+					remove_text(line, indent.length(), line, caret)
+					set_caret_line(line)
+					set_caret_column(indent.length())
+					insert_text_at_caret(result.text)
+					set_caret_column(indent.length() + int(result.caret))
+					_suppress_text_signal = false
+					_report_scaffold_edit()
+					return true
+	cancel_code_completion()  # a sentinel option that doesn't fit — consume, never insert the sentinel
+	return true
 
 ## When a multi-line override-stub completion is selected, Enter/Tab commits it as a re-indented
 ## insert: the typed partial is replaced by the stub with every continuation line carrying the line's

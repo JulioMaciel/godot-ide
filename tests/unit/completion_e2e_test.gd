@@ -58,6 +58,33 @@ func test_override_stub_offered_and_commits_indented() -> void:
 	assert_eq(view.text, "extends Node\nfunc _ready() -> void:\n\tpass")
 
 
+func test_postfix_stub_offered_and_commits_rewrite() -> void:
+	var engine := CompletionEngine.new()
+	var controller := CompletionController.new(engine)
+	var view := _make_view("velocity.if")
+	view.completion_requested.connect(controller.on_completion_requested.bind(view))
+
+	view.set_caret_line(0)
+	view.set_caret_column(11)  # after the fully-typed "velocity.if" — the realistic state
+	view.request_code_completion(true)
+
+	# The postfix option survives even when fully typed (the display marker keeps it from being hidden)
+	# and carries a sentinel-marked insert_text.
+	var disp := "if" + PostfixTemplate.DISPLAY_SUFFIX
+	var opts := _options(view)
+	assert_has(opts.keys(), disp)
+	assert_eq(String(opts[disp]["insert_text"]), PostfixTemplate.SENTINEL + "if")
+
+	# Selecting it rewrites the whole statement, not a plain word-replace.
+	var options: Array = view.get_code_completion_options()
+	for i in options.size():
+		if options[i]["display_text"] == disp:
+			view.set_code_completion_selected_index(i)
+			break
+	assert_true(view._try_commit_postfix())
+	assert_eq(view.text, "if velocity:")
+
+
 func test_type_position_offers_builtin_type() -> void:
 	var engine := CompletionEngine.new()
 	var controller := CompletionController.new(engine)

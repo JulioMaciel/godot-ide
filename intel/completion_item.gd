@@ -13,6 +13,9 @@ const DETAIL_TRAIT := "trait"
 # `detail` discriminator: a virtual-method override stub (`insert_text` is a multi-line `func` body).
 # The editor commits these specially (re-indented multi-line insert), not as a plain word replace.
 const DETAIL_OVERRIDE := "override"
+# `detail` discriminator: a postfix template (`<expr>.if` → `if <expr>:`). `insert_text` carries the
+# `PostfixTemplate.SENTINEL`-prefixed id; the editor rewrites the line rather than inserting the text.
+const DETAIL_POSTFIX := "postfix"
 
 # Mirror CodeEdit.CodeCompletionLocation (lower sorts first).
 const LOC_LOCAL := 0          # current document

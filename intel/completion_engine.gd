@@ -42,6 +42,11 @@ static var _re_await_operand := RegEx.create_from_string("\\bawait\\s+[\\w.()\\s
 # not mid-expression). The stub inserts its own `func` keyword, so a `func ` already on the line would
 # double it — hence the word must stand alone (type `_process`, not `func _process`).
 static var _re_decl_context := RegEx.create_from_string("^\\s*\\w*$")
+# A postfix context: the whole line (after indent) is a clean trailing chain ending in `.partial`
+# (`velocity.length().if`). Postfix templates rewrite the entire statement, so they're only offered
+# when the chain IS the statement — not mid-expression (`x = velocity.if` must not match).
+static var _re_postfix_context := RegEx.create_from_string(
+	"^\\s*[A-Za-z_]\\w*(?:\\s*\\([^()]*\\))?(?:\\s*\\.\\s*[A-Za-z_]\\w*(?:\\s*\\([^()]*\\))?)*\\s*\\.\\s*\\w*$")
 
 var _project_index := ProjectClassIndex.new()
 var _static_pool: Array[CompletionItem] = []
@@ -54,6 +59,10 @@ var hide_private_members: bool = true
 ## When true, a class-body declaration context offers overridable engine virtual-method stubs
 ## (`_ready`, `_process`, …) as completions. The shell syncs this from Settings.
 var offer_override_completions: bool = true
+
+## When true, a statement-start chain offers postfix templates (`expr.if` → `if expr:`). The shell
+## syncs this from Settings.
+var offer_postfix_completions: bool = true
 
 func set_text_provider(provider: Callable) -> void:
 	_text_provider = provider
@@ -142,6 +151,10 @@ func complete(text: String, line: int, column: int) -> Array[CompletionItem]:
 			var signals := _only_signals(members)
 			if not signals.is_empty():
 				members = signals
+		# A statement-start chain (`expr.`) also offers postfix templates (`expr.if` → `if expr:`),
+		# ranked after the real members.
+		elif offer_postfix_completions and _re_postfix_context.search(prefix_region) != null:
+			members.append_array(_postfix_items())
 		return _dedup(members)
 	# Bare-word (global) position. Rank context-constrained options first: an `await ` operand's
 	# signals, then a strenum-bound call argument (Enums.Quality.Rare), then `match <enum>:` cases,
@@ -169,6 +182,19 @@ func _override_items(text: String) -> Array[CompletionItem]:
 		var item := CompletionItem.new(spec["name"], CompletionItem.Kind.FUNCTION,
 			CompletionItem.DETAIL_OVERRIDE, "", CompletionItem.LOC_USER)
 		item.insert_text = spec["insert_text"]
+		out.append(item)
+	return out
+
+## Postfix template options (`if`, `for`, `var`, …), ranked last in the chain popup. Each carries a
+## SENTINEL-prefixed `insert_text` so the editor recognises it and rewrites the line instead of doing
+## a plain word-replace. The receiver is recovered from the line at commit time, so the items are
+## context-free here.
+func _postfix_items() -> Array[CompletionItem]:
+	var out: Array[CompletionItem] = []
+	for id in PostfixTemplate.ids():
+		var item := CompletionItem.new(id, CompletionItem.Kind.KEYWORD, CompletionItem.DETAIL_POSTFIX,
+			"", CompletionItem.LOC_NATIVE + 256)
+		item.insert_text = PostfixTemplate.SENTINEL + id
 		out.append(item)
 	return out
 

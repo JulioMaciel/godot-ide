@@ -32,6 +32,14 @@ func _override_texts(items: Array[CompletionItem]) -> PackedStringArray:
 	return out
 
 
+func _postfix_texts(items: Array[CompletionItem]) -> PackedStringArray:
+	var out := PackedStringArray()
+	for item in items:
+		if item.detail == CompletionItem.DETAIL_POSTFIX:
+			out.append(item.text)
+	return out
+
+
 func test_type_position_offers_builtin_types() -> void:
 	# Caret right after `var x: ` -> only types are valid here.
 	assert_has_all(_texts(_engine.complete("var x: ", 0, 7)), ["int", "Vector2"])
@@ -136,6 +144,29 @@ func test_override_completion_skips_already_defined_and_non_decl_context() -> vo
 func test_override_completion_respects_disable_flag() -> void:
 	_engine.offer_override_completions = false
 	assert_false("_ready" in _texts(_engine.complete("extends Node\n_re", 1, 3)))
+
+
+func test_postfix_offered_for_statement_start_chain() -> void:
+	# A statement-start chain `velocity.if` offers postfix templates (marked DETAIL_POSTFIX).
+	var items := _engine.complete("velocity.if", 0, 11)
+	var postfix := PackedStringArray()
+	for item in items:
+		if item.detail == CompletionItem.DETAIL_POSTFIX:
+			postfix.append(item.text)
+	assert_has_all(postfix, ["if", "for", "return"])
+	var iff := _find(items, "if")
+	assert_not_null(iff)
+	assert_eq(iff.inserted_text(), PostfixTemplate.SENTINEL + "if")
+
+
+func test_postfix_not_offered_mid_expression() -> void:
+	# `x = velocity.` is not a statement-start chain — no postfix templates there.
+	assert_empty(_postfix_texts(_engine.complete("x = velocity.", 0, 13)))
+
+
+func test_postfix_respects_disable_flag() -> void:
+	_engine.offer_postfix_completions = false
+	assert_empty(_postfix_texts(_engine.complete("velocity.if", 0, 11)))
 
 
 func test_infer_type_from_literals_and_constructors() -> void:

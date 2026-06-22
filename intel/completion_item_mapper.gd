@@ -6,7 +6,10 @@ static func apply(edit: CodeEdit, items: Array[CompletionItem]) -> void:
 	var highlighter := edit.syntax_highlighter as CodeHighlighter
 	for item in items:
 		var kind := _code_kind(item.kind)
-		edit.add_code_completion_option(kind, item.text, item.inserted_text(), _color(item, highlighter), null, null, item.location)
+		# Postfix options show a marker so the display is never exactly the typed id (CodeEdit hides an
+		# option whose display equals the fully-typed word — a finished `expr.if` would otherwise vanish).
+		var display := item.text + PostfixTemplate.DISPLAY_SUFFIX if item.detail == CompletionItem.DETAIL_POSTFIX else item.text
+		edit.add_code_completion_option(kind, display, item.inserted_text(), _color(item, highlighter), null, null, item.location)
 
 static func _code_kind(kind: int) -> int:
 	match kind:
