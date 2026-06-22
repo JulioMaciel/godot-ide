@@ -1,1 +1,18 @@
-[reset] 2026-06-20T13:51:20
+[reset] 2026-06-21T21:50:30
+[autosave] persisted 1 doc(s)
+[trigger] creature.gd line=104 col=10
+[req] line=104 col=10 items=1189 sample=[ACTION, TAG, GENDER, SEXUALITY, MENTAL_STATUS, SPECIES, player_given_name, ui_name]
+[trigger] creature.gd line=104 col=11
+[req] line=104 col=11 items=1189 sample=[ACTION, TAG, GENDER, SEXUALITY, MENTAL_STATUS, SPECIES, player_given_name, ui_name]
+[trigger] creature.gd line=104 col=12
+[req] line=104 col=12 items=1189 sample=[ACTION, TAG, GENDER, SEXUALITY, MENTAL_STATUS, SPECIES, player_given_name, ui_name]
+[trigger] creature.gd line=104 col=13
+[req] line=104 col=13 items=1189 sample=[ACTION, TAG, GENDER, SEXUALITY, MENTAL_STATUS, SPECIES, player_given_name, ui_name]
+[autosave] persisted 1 doc(s)
+[trigger] creature.gd line=104 col=24
+[req] line=104 col=24 items=1189 sample=[ACTION, TAG, GENDER, SEXUALITY, MENTAL_STATUS, SPECIES, player_given_name, ui_name]
+[autosave] persisted 1 doc(s)
+[trigger] creature.gd line=104 col=10
+[req] line=104 col=10 items=1189 sample=[ACTION, TAG, GENDER, SEXUALITY, MENTAL_STATUS, SPECIES, player_given_name, ui_name]
+[autosave] persisted 1 doc(s)
+[focus] C:/Users/User/Documents/Godot/stronghold/scripts/global_enums.gd:56

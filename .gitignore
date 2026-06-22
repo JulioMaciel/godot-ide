@@ -4,3 +4,4 @@
 
 # Exported builds (EXE artifacts — not source)
 /build/
+_intel_debug.log
