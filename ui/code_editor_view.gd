@@ -450,6 +450,14 @@ func _expand_new_line_sugar() -> bool:
 	var result := NewLineSugar.expand(prefix)
 	if result.is_empty():
 		return false
+	# `ret` inside a typed function seeds `return <default>` (return 0) instead of a bare `return `.
+	if prefix == "ret":
+		var above := PackedStringArray()
+		for i in range(line):
+			above.append(get_line(i))
+		var typed := NewLineSugar.ret_with_default("\n".join(above), indent.length())
+		if not typed.is_empty():
+			result = typed
 	var expansion: String = result.text
 	var caret_offset: int = result.caret
 	_suppress_text_signal = true

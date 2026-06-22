@@ -34,6 +34,9 @@ static var _re_match_header := RegEx.create_from_string("^\\s*match\\s+(.+):\\s*
 static var _re_func_decl := RegEx.create_from_string("^\\s*(?:static\\s+)?func\\s+([A-Za-z_]\\w*)\\s*\\(")
 # The trailing identifier of a region (the called function's name, before its `(`).
 static var _re_trailing_ident := RegEx.create_from_string("([A-Za-z_]\\w*)$")
+# The caret sits in an `await <operand>` — the operand so far is a clean identifier/member chain
+# (no operators have ended it). Drives signal-first completion (you await a signal, not a property).
+static var _re_await_operand := RegEx.create_from_string("\\bawait\\s+[\\w.()\\s]*$")
 
 var _project_index := ProjectClassIndex.new()
 var _static_pool: Array[CompletionItem] = []
@@ -120,15 +123,45 @@ func complete(text: String, line: int, column: int) -> Array[CompletionItem]:
 	var prefix_region := _line_prefix(text, line, column)
 	if _is_type_position(prefix_region):
 		return _dedup(_type_completions(text))
+	var in_await := _re_await_operand.search(prefix_region) != null
 	var chain := _chain_expression(prefix_region)
 	if not chain.is_empty():
-		return _dedup(_chain_completions(text, chain))
-	# Bare-word (global) position. Rank context-constrained options first: a strenum-bound call
-	# argument (Enums.Quality.Rare), then `match <enum>:` cases, then the usual global symbols.
-	var items := _argument_strenum_items(text, _argument_context(prefix_region))
+		var members := _chain_completions(text, chain)
+		# `await receiver.` → you await a signal, so surface only signals (unless the type has none,
+		# in which case fall back to the full member list rather than blanking the popup).
+		if in_await:
+			var signals := _only_signals(members)
+			if not signals.is_empty():
+				members = signals
+		return _dedup(members)
+	# Bare-word (global) position. Rank context-constrained options first: an `await ` operand's
+	# signals, then a strenum-bound call argument (Enums.Quality.Rare), then `match <enum>:` cases,
+	# then the usual global symbols.
+	var items: Array[CompletionItem] = []
+	if in_await:
+		items.append_array(_await_signal_items(text))
+	items.append_array(_argument_strenum_items(text, _argument_context(prefix_region)))
 	items.append_array(_match_case_completions(text, line, column))
 	items.append_array(_global_completions(text))
 	return _dedup(items)
+
+## Awaitable suggestions ranked at the head of a bare `await ` operand: this script's own + inherited
+## signals, plus the ubiquitous `get_tree().create_timer(0.0).timeout`. Global symbols still follow
+## (so `await some_coroutine()` stays reachable).
+func _await_signal_items(text: String) -> Array[CompletionItem]:
+	var items := _only_signals(_self_completions(text))
+	var timer := CompletionItem.new("get_tree().create_timer(0.0).timeout",
+		CompletionItem.Kind.SIGNAL, "timer", "", CompletionItem.LOC_USER)
+	items.append(timer)
+	return items
+
+## Keeps only SIGNAL-kind items (used to constrain completion inside an `await` operand).
+func _only_signals(items: Array[CompletionItem]) -> Array[CompletionItem]:
+	var out: Array[CompletionItem] = []
+	for item in items:
+		if item.kind == CompletionItem.Kind.SIGNAL:
+			out.append(item)
+	return out
 
 ## When the caret is right after `=` in `var x: <EnumType> =`, returns the qualified
 ## enum type to auto-insert (`GE.DIRECTION`) so the user only picks the value; "" if

@@ -80,6 +80,24 @@ func test_completion_at_scaffolded_dict_key_prefix_lists_members() -> void:
 	assert_has_all(names, ["FIRE", "ICE", "POISON"])
 
 
+func test_await_bare_offers_signals_and_timer_first() -> void:
+	# A bare `await ` operand surfaces this script's signals plus the create_timer().timeout idiom.
+	var doc := "signal hit\nvar speed := 5\nawait "
+	var names := _texts(_engine.complete(doc, 2, 6))
+	assert_has(names, "hit")
+	assert_has(names, "get_tree().create_timer(0.0).timeout")
+	# Globals still follow so `await some_coroutine()` stays reachable.
+	assert_has(names, "speed")
+
+
+func test_await_receiver_chain_constrains_to_signals() -> void:
+	# `await self.` lists only signals (you await a signal, not a property).
+	var doc := "signal hit\nvar speed := 5\nawait self."
+	var names := _texts(_engine.complete(doc, 2, 11))
+	assert_has(names, "hit")
+	assert_false("speed" in names)
+
+
 func test_infer_type_from_literals_and_constructors() -> void:
 	assert_eq(_engine.infer_type("", "true"), "bool")
 	assert_eq(_engine.infer_type("", "\"hi\""), "String")
