@@ -24,3 +24,28 @@ func test_members_of_includes_inherited_property() -> void:
 
 func test_unknown_class_has_no_members() -> void:
 	assert_empty(ClassDbIndex.members_of("DefinitelyNotAClass"))
+
+
+func test_virtual_methods_of_lists_engine_hooks_with_args() -> void:
+	var virtuals := ClassDbIndex.virtual_methods_of("Node")
+	var names := PackedStringArray()
+	for v in virtuals:
+		names.append(v["name"])
+	assert_has(names, "_ready")
+	assert_has(names, "_process")
+	# `_process(delta: float)` carries its typed argument.
+	for v in virtuals:
+		if v["name"] == "_process":
+			var args: Array = v["args"]
+			assert_size(args, 1)
+			assert_eq(args[0]["type"], "float")
+
+
+func test_virtual_methods_excluded_from_members_of() -> void:
+	# The two sets never overlap — members_of skips `_`-prefixed names, so override stubs (virtuals)
+	# can't collide with ordinary member completions.
+	assert_false("_process" in _names(ClassDbIndex.members_of("Node")))
+
+
+func test_virtual_methods_of_unknown_class_is_empty() -> void:
+	assert_empty(ClassDbIndex.virtual_methods_of("DefinitelyNotAClass"))

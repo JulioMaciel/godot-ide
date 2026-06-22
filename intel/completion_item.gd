@@ -10,6 +10,9 @@ enum Kind { KEYWORD, CLASS, FUNCTION, MEMBER, VARIABLE, CONSTANT, ENUM, SIGNAL, 
 # `detail` discriminator: a CLASS-kind item that is actually a trait (so the mapper
 # can colour it via the trait palette instead of the generic user-class one).
 const DETAIL_TRAIT := "trait"
+# `detail` discriminator: a virtual-method override stub (`insert_text` is a multi-line `func` body).
+# The editor commits these specially (re-indented multi-line insert), not as a plain word replace.
+const DETAIL_OVERRIDE := "override"
 
 # Mirror CodeEdit.CodeCompletionLocation (lower sorts first).
 const LOC_LOCAL := 0          # current document

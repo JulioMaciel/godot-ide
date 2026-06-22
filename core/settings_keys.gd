@@ -22,6 +22,7 @@ const LAST_PROJECT_DIR := &"last_project_dir"
 const AUTO_TYPE_BY_VALUE := &"auto_type_by_value"
 const AUTO_SAVE := &"auto_save"
 const HIDE_PRIVATE_MEMBERS := &"hide_private_members"
+const OVERRIDE_COMPLETION := &"override_completion" # offer `_ready`/`_process`/… override stubs at class body
 const AUTO_SPACE := &"auto_space"
 const QUICK_SYMBOLS := &"quick_symbols"
 const INPUT_SHIFTING := &"input_shifting"

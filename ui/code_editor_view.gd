@@ -236,6 +236,8 @@ func _gui_input(event: InputEvent) -> void:
 		confirm_code_completion()
 		insert_text_at_caret(".")
 		accept_event()
+	elif (key.keycode == KEY_ENTER or key.keycode == KEY_KP_ENTER or key.keycode == KEY_TAB) and _try_commit_override():
+		accept_event()
 	elif (key.keycode == KEY_ENTER or key.keycode == KEY_KP_ENTER) and get_code_completion_selected_index() < 0 and (_try_dict_key_scaffold() or _try_expand_trait() or _try_expand_strenum() or _try_add_return_type() or _try_expand_var_value()):
 		accept_event()
 
@@ -784,6 +786,40 @@ func _report_scaffold_edit() -> void:
 		document.text = text
 		document.is_modified = true
 		text_edited.emit(document)
+
+## When a multi-line override-stub completion is selected, Enter/Tab commits it as a re-indented
+## insert: the typed partial is replaced by the stub with every continuation line carrying the line's
+## base indent (CodeEdit's plain word-replace would leave the body un-indented for nested classes).
+## Recognised by the selected option's `insert_text` spanning lines (DETAIL_OVERRIDE). Returns true
+## when handled; false lets the normal single-line confirmation proceed.
+func _try_commit_override() -> bool:
+	var idx := get_code_completion_selected_index()
+	if idx < 0:
+		return false
+	var option := get_code_completion_option(idx)
+	var stub := String(option.get("insert_text", ""))
+	if not stub.contains("\n"):
+		return false  # ordinary single-line completion — let CodeEdit handle it
+	var line := get_caret_line()
+	var line_text := get_line(line)
+	var caret := get_caret_column()
+	var word_start := caret
+	while word_start > 0 and _is_word_char(line_text.substr(word_start - 1, 1)):
+		word_start -= 1
+	var base_indent := _leading_ws(line_text)
+	var stub_lines := stub.split("\n")
+	var rebuilt := stub_lines[0]
+	for i in range(1, stub_lines.size()):
+		rebuilt += "\n" + base_indent + stub_lines[i]
+	_suppress_text_signal = true
+	cancel_code_completion()
+	remove_text(line, word_start, line, caret)
+	set_caret_line(line)
+	set_caret_column(word_start)
+	insert_text_at_caret(rebuilt)
+	_suppress_text_signal = false
+	_report_scaffold_edit()
+	return true
 
 ## After an enum key is completed on a dict-literal body line (`<indent>GE.DMG.fire` with the caret at
 ## its end and no `:` yet), auto-append ` : ` and wait for the value. Recognises completion by the line

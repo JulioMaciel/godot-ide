@@ -33,6 +33,31 @@ func test_global_completion_offers_local_symbol_with_kind() -> void:
 	assert_eq(opts["helper"]["kind"], CodeEdit.KIND_FUNCTION)
 
 
+func test_override_stub_offered_and_commits_indented() -> void:
+	var engine := CompletionEngine.new()
+	var controller := CompletionController.new(engine)
+	var view := _make_view("extends Node\n_re")
+	view.completion_requested.connect(controller.on_completion_requested.bind(view))
+
+	view.set_caret_line(1)
+	view.set_caret_column(3)  # after "_re", at the class body — a declaration context
+	view.request_code_completion(true)
+
+	# The override stub is offered with a multi-line insert_text routed through the live popup.
+	var opts := _options(view)
+	assert_has(opts.keys(), "_ready")
+	assert_contains(String(opts["_ready"]["insert_text"]), "func _ready() -> void:")
+
+	# Selecting it and committing replaces the partial with the full, base-indented stub.
+	var options: Array = view.get_code_completion_options()
+	for i in options.size():
+		if options[i]["display_text"] == "_ready":
+			view.set_code_completion_selected_index(i)
+			break
+	assert_true(view._try_commit_override())
+	assert_eq(view.text, "extends Node\nfunc _ready() -> void:\n\tpass")
+
+
 func test_type_position_offers_builtin_type() -> void:
 	var engine := CompletionEngine.new()
 	var controller := CompletionController.new(engine)

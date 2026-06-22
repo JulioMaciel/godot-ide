@@ -37,6 +37,11 @@ static var _re_trailing_ident := RegEx.create_from_string("([A-Za-z_]\\w*)$")
 # The caret sits in an `await <operand>` — the operand so far is a clean identifier/member chain
 # (no operators have ended it). Drives signal-first completion (you await a signal, not a property).
 static var _re_await_operand := RegEx.create_from_string("\\bawait\\s+[\\w.()\\s]*$")
+# A declaration context: the partial word is the first (and only) token on its line — optional indent
+# before it, nothing else. Where overridable-method stubs are offered (you override at the class body,
+# not mid-expression). The stub inserts its own `func` keyword, so a `func ` already on the line would
+# double it — hence the word must stand alone (type `_process`, not `func _process`).
+static var _re_decl_context := RegEx.create_from_string("^\\s*\\w*$")
 
 var _project_index := ProjectClassIndex.new()
 var _static_pool: Array[CompletionItem] = []
@@ -45,6 +50,10 @@ var _text_provider := Callable()
 ## When true, `_`-prefixed members are hidden on external receivers (still shown for the
 ## script's own members via `self.`/global completion). The shell syncs this from Settings.
 var hide_private_members: bool = true
+
+## When true, a class-body declaration context offers overridable engine virtual-method stubs
+## (`_ready`, `_process`, …) as completions. The shell syncs this from Settings.
+var offer_override_completions: bool = true
 
 func set_text_provider(provider: Callable) -> void:
 	_text_provider = provider
@@ -136,14 +145,41 @@ func complete(text: String, line: int, column: int) -> Array[CompletionItem]:
 		return _dedup(members)
 	# Bare-word (global) position. Rank context-constrained options first: an `await ` operand's
 	# signals, then a strenum-bound call argument (Enums.Quality.Rare), then `match <enum>:` cases,
-	# then the usual global symbols.
+	# then overridable virtual-method stubs (class-body declaration context), then global symbols.
 	var items: Array[CompletionItem] = []
 	if in_await:
 		items.append_array(_await_signal_items(text))
 	items.append_array(_argument_strenum_items(text, _argument_context(prefix_region)))
 	items.append_array(_match_case_completions(text, line, column))
+	if offer_override_completions and _re_decl_context.search(prefix_region) != null:
+		items.append_array(_override_items(text))
 	items.append_array(_global_completions(text))
 	return _dedup(items)
+
+## Override-stub completions for the script's overridable virtual methods (the engine hooks of its
+## native ancestor) that aren't already defined in this document. Each item's `insert_text` is the
+## full typed `func` stub; the editor commits it as a re-indented multi-line insert (DETAIL_OVERRIDE).
+func _override_items(text: String) -> Array[CompletionItem]:
+	var ancestor := _native_ancestor(_self_base(text))
+	if ancestor.is_empty():
+		return []
+	var defined := _defined_func_names(text)
+	var out: Array[CompletionItem] = []
+	for spec in OverrideMethodSource.specs(ClassDbIndex.virtual_methods_of(ancestor), defined):
+		var item := CompletionItem.new(spec["name"], CompletionItem.Kind.FUNCTION,
+			CompletionItem.DETAIL_OVERRIDE, "", CompletionItem.LOC_USER)
+		item.insert_text = spec["insert_text"]
+		out.append(item)
+	return out
+
+## The names of functions already declared anywhere in the document (so an already-overridden
+## virtual isn't offered again).
+func _defined_func_names(text: String) -> PackedStringArray:
+	var names := PackedStringArray()
+	for item in DocumentScanner.local_symbols(text):
+		if item.kind == CompletionItem.Kind.FUNCTION:
+			names.append(item.text)
+	return names
 
 ## Awaitable suggestions ranked at the head of a bare `await ` operand: this script's own + inherited
 ## signals, plus the ubiquitous `get_tree().create_timer(0.0).timeout`. Global symbols still follow

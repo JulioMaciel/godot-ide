@@ -394,6 +394,7 @@ func _setup_intel() -> void:
 	_engine = CompletionEngine.new()
 	_engine.set_text_provider(_provide_document_text)
 	_engine.hide_private_members = Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.HIDE_PRIVATE_MEMBERS, true)
+	_engine.offer_override_completions = Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.OVERRIDE_COMPLETION, true)
 	_engine.set_project(DEFAULT_PROJECT_DIR)
 	_completion = CompletionController.new(_engine)
 	_auto_type = AutoTypeController.new(_engine)
@@ -1868,6 +1869,8 @@ func _on_setting_changed(section: StringName, key: StringName) -> void:
 			view.indent_size = new_tab_size
 	elif section == SettingsKeys.SECTION_EDITOR and key == SettingsKeys.HIDE_PRIVATE_MEMBERS:
 		_engine.hide_private_members = Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.HIDE_PRIVATE_MEMBERS, true)
+	elif section == SettingsKeys.SECTION_EDITOR and key == SettingsKeys.OVERRIDE_COMPLETION:
+		_engine.offer_override_completions = Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.OVERRIDE_COMPLETION, true)
 	elif section == SettingsKeys.SECTION_EDITOR and (key == SettingsKeys.HIGHLIGHT_CURRENT_LINE or key == SettingsKeys.LINE_COMMENT_BUTTON or key == SettingsKeys.DOC_COMMENT_PREVIEW or key == SettingsKeys.INLAY_TYPE_HINTS):
 		for view in _all_views():
 			view.refresh_line_decorations()

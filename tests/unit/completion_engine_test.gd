@@ -17,6 +17,21 @@ func _texts(items: Array[CompletionItem]) -> PackedStringArray:
 	return names
 
 
+func _find(items: Array[CompletionItem], text: String) -> CompletionItem:
+	for item in items:
+		if item.text == text:
+			return item
+	return null
+
+
+func _override_texts(items: Array[CompletionItem]) -> PackedStringArray:
+	var out := PackedStringArray()
+	for item in items:
+		if item.detail == CompletionItem.DETAIL_OVERRIDE:
+			out.append(item.text)
+	return out
+
+
 func test_type_position_offers_builtin_types() -> void:
 	# Caret right after `var x: ` -> only types are valid here.
 	assert_has_all(_texts(_engine.complete("var x: ", 0, 7)), ["int", "Vector2"])
@@ -96,6 +111,31 @@ func test_await_receiver_chain_constrains_to_signals() -> void:
 	var names := _texts(_engine.complete(doc, 2, 11))
 	assert_has(names, "hit")
 	assert_false("speed" in names)
+
+
+func test_override_completion_offers_engine_virtuals_at_class_body() -> void:
+	# A bare partial at class-body declaration context offers overridable engine hooks as full stubs.
+	var doc := "extends Node\n_re"
+	var items := _engine.complete(doc, 1, 3)
+	assert_has_all(_texts(items), ["_ready", "_process"])
+	var ready := _find(items, "_ready")
+	assert_not_null(ready)
+	assert_eq(ready.detail, CompletionItem.DETAIL_OVERRIDE)
+	assert_eq(ready.inserted_text(), "func _ready() -> void:\n\tpass")
+
+
+func test_override_completion_skips_already_defined_and_non_decl_context() -> void:
+	# An already-overridden `_ready` is not re-offered as a STUB (it may still appear as the doc's own
+	# callable function); a mid-expression context offers no override stubs at all.
+	var overrides := _override_texts(_engine.complete("extends Node\nfunc _ready() -> void:\n\tpass\n_re", 3, 3))
+	assert_has(overrides, "_process")    # other virtuals still offered
+	assert_false("_ready" in overrides)  # already defined → no duplicate stub
+	assert_empty(_override_texts(_engine.complete("extends Node\nx = _re", 1, 7)))
+
+
+func test_override_completion_respects_disable_flag() -> void:
+	_engine.offer_override_completions = false
+	assert_false("_ready" in _texts(_engine.complete("extends Node\n_re", 1, 3)))
 
 
 func test_infer_type_from_literals_and_constructors() -> void:
