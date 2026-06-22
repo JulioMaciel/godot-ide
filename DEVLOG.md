@@ -17,6 +17,70 @@ when in doubt, `CLAUDE.md` reflects the current standing decision.
 
 ---
 
+## 2026-06-22 — completion/sugar batch: override-method, postfix, await-signal, typed `ret`
+
+Four enhancements found by evaluating the existing sugar/recommendation surface (a fifth — call-site
+parameter-name inlay hints — was **rejected**, see below). Each shipped independently (parse → tests →
+build → commit), pure-logic-first.
+
+**P4a — typed `ret`** (`features/new_line_sugar.gd`). `NewLineSugar.ret_with_default(text_above,
+indent_width)`: when the `ret` new-line-sugar expands inside a `func … -> T:` whose `T` is non-void,
+it seeds `return <default>` (default via `ReturnDefaults.value_for`) instead of a bare `return `. A
+`_re_func_header` climbs the lines above the `ret` line to the nearest header shallower than the
+`ret` indent (skipping `if`/`for` blocks); an untyped/`void` enclosing func falls back to bare. Wired
+in `CodeEditorView._expand_new_line_sugar` (builds the text-above from the buffer, only for the `ret`
+prefix). Gated by the existing `editor/newline_sugar`.
+
+**P4b — `await ` signal completion** (`intel/completion_engine.gd`). A new arm in `complete()`:
+`_re_await_operand` detects the caret sitting in an `await <operand>`. `await receiver.` constrains
+the member popup to signals (`_only_signals`, falling back to the full member list if the type has
+none, so the popup never blanks); a bare `await ` ranks this script's own + inherited signals plus
+`get_tree().create_timer(0.0).timeout` (`_await_signal_items`) ahead of the usual globals (so
+`await some_coroutine()` stays reachable).
+
+**P1 — override / virtual-method completion.** At a class-body **declaration context** (`_re_decl_context`
+= the partial is the line's only token), completion offers the overridable engine virtuals of the
+script's native ancestor as full typed stubs. `ClassDbIndex.virtual_methods_of(class)` returns
+`METHOD_FLAG_VIRTUAL` methods (`_ready`, `_process(delta: float)`, …) with arg/return info — disjoint
+from `members_of` (which skips `_`-prefixed names), so no duplicate. `OverrideMethodSource.specs(virtuals,
+defined)` (pure, `features/`) builds `{name, insert_text}` stubs (`func … -> T:` + `pass` / `return
+<default>`), skipping already-defined funcs. `CompletionEngine._override_items` emits them with
+`detail = DETAIL_OVERRIDE` and the full multi-line `insert_text`; `CodeEditorView._try_commit_override`
+commits a **re-indented** multi-line insert on Enter/Tab (CodeEdit's plain word-replace would
+under-indent the body in nested classes). Gated by `offer_override_completions` ← `editor/override_completion`.
+
+**P2 — postfix completion.** Typing `<expr>.<id>` and picking the option rewrites the statement
+(`velocity.length().if` → `if velocity.length():`; ids if/for/while/var/not/return/match/print/notnull).
+`PostfixTemplate` (pure, `features/`): `expand(receiver, id) → {text, caret}`, `trailing_receiver` to
+recover the receiver at commit, table-driven like `NewLineSugar`. Offered only for a **statement-start
+chain** (`_re_postfix_context` — the whole line after indent is a clean chain ending in `.partial`),
+so `x = velocity.if` is never offered/rewritten. `CompletionEngine._postfix_items` emits options with
+`detail = DETAIL_POSTFIX` and `insert_text = SENTINEL + id`; `CodeEditorView._try_commit_postfix`
+detects the sentinel, recovers the receiver from the line, and rewrites (consuming the event without
+ever inserting the sentinel). Gated by `offer_postfix_completions` ← `editor/postfix_completion`.
+
+- **GOTCHA (CodeEdit completion filtering, hard-won).** CodeEdit filters popup options by a
+  **subsequence match on the DISPLAY text**, and **hides an option whose display exactly equals the
+  fully-typed word** (nothing left to complete). So a postfix option displayed as plain `if` *vanished*
+  the instant the user finished typing `expr.if` (and the controller re-requested at that column) —
+  confirmed by probing the controller path at cols 9/10/11 (`n = 9 / 3 / 0`). Fix: the mapper appends a
+  letter-free `DISPLAY_SUFFIX` (`" →"`) to postfix displays, so the display is never exactly the typed
+  id and the marker can't broaden the subsequence filter (col 11 → `n = 1 [if →]`). `insert_text` does
+  **not** affect filtering. The e2e (`completion_e2e_test`) drives the realistic fully-typed `velocity.if`
+  state through the live popup + the view commit.
+
+**Rejected — call-site parameter-name inlay hints (P3).** The idea: greyed `paramName:` before each
+argument in a call. **Not buildable** with this IDE's architecture: true positional inlay hints need the
+editor to *reserve horizontal space* so text reflows around the hint; Godot's `CodeEdit` has no inlay
+API and the overlays here are strictly draw-only (`MOUSE_FILTER_IGNORE`), so a mid-line hint would paint
+*over* the argument digits (unreadable). End-of-line is the only non-overlapping draw spot (see the
+existing `inlay_hint_renderer`), which loses the positional value. Signature help already shows param
+names (active one highlighted) while the caret is inside the call, so this was dropped rather than
+shipping an overlapping or end-of-line-summary variant. Don't rebuild without a new rendering mechanism.
+
+**Verified:** unit (`new_line_sugar`, `override_method_source`, `postfix_template`, `class_db_index`),
+engine + e2e (`completion_engine`, `completion_e2e`), full suite 593 pass; headless parse clean; EXE built.
+
 ## 2026-06-21 — intelligent enum-keyed Dictionary entry (scaffold + value separator + fill-all)
 
 Made `Dictionary[Enum, V]` literals type-aware: when the key type is an enum-like type the user
