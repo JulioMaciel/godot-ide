@@ -13,6 +13,9 @@ signal context_menu_requested(line: int, column: int, screen_pos: Vector2)
 signal drop_received(global_pos: Vector2, path: String)
 # Ctrl-click on a linkable identifier: jump to its definition (the shell resolves the target).
 signal go_to_definition_requested(line: int, column: int)
+# Enter on a `strenum Name: a, b` line: the shell creates the strenum file (under strenum/) and opens
+# it in the strenum panel. The view removes the sugar line; it carries the raw declaration text.
+signal strenum_file_requested(decl_line: String)
 
 var document: EditorDocument
 
@@ -320,24 +323,31 @@ func _open_double_quote_start(line_text: String, column: int) -> int:
 			return -1
 	return quote_start if quote == "\"" else -1
 
-## On Enter, expands a `strenum Name: a, b, c` line into a class_name holder of prefixed
-## StringName consts. Returns true (consumes the Enter) when an expansion happened.
+## On Enter on a `strenum Name: a, b, c` line, asks the shell to create the strenum file under
+## strenum/ (and open it in the strenum panel), then removes the sugar line from this buffer. Returns
+## true (consumes the Enter) when the line was a strenum declaration.
 func _try_expand_strenum() -> bool:
 	var line := get_caret_line()
 	var line_text := get_line(line)
 	if not StringEnumExpander.is_declaration(line_text):
 		return false
-	var expanded := StringEnumExpander.expand(line_text)
-	if expanded.is_empty():
-		return false
-	var anchor := ScrollAnchor.new(self)  # keep the first visible line fixed across the multi-line insert
+	var anchor := ScrollAnchor.new(self)  # keep the first visible line fixed across the line removal
 	_suppress_text_signal = true
-	remove_text(line, 0, line, line_text.length())
-	set_caret_line(line)
+	# Delete the whole sugar line (incl. its trailing newline when not the last line) — the strenum's
+	# real source now lives in its own file under strenum/, created by the shell.
+	if line + 1 < get_line_count():
+		remove_text(line, 0, line + 1, 0)
+	else:
+		remove_text(line, 0, line, line_text.length())
+	set_caret_line(clampi(line, 0, maxi(0, get_line_count() - 1)))
 	set_caret_column(0)
-	insert_text_at_caret(expanded)
 	_suppress_text_signal = false
 	anchor.restore()
+	if document != null:
+		document.text = text
+		document.is_modified = true
+		text_edited.emit(document)
+	strenum_file_requested.emit(line_text)
 	return true
 
 ## On Enter, expands a `#t TraitName` line into the trait's read-only mirror block. Only

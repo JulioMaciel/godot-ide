@@ -43,6 +43,8 @@ const DIAGNOSTICS_EXE := &"diagnostics_exe"  # Godot binary for --check-only (""
 const LINT_WARNINGS := &"lint_warnings"      # in-process style-rule warnings (the "yellow")
 const SHADOW_ERRORS := &"shadow_errors"      # shadowing Godot base-member/global names -> error
 const DUPLICATE_MEMBERS := &"duplicate_members"  # two same-class members sharing a name -> error
+const STRENUM_PANEL_OPEN := &"strenum_panel_open"  # whether the strenum tabs panel was left open
+const STRENUM_TAB_ORDER := &"strenum_tab_order"    # persisted strenum panel tab order (absolute paths)
 
 # LSP keys
 const LSP_HOST := &"host"

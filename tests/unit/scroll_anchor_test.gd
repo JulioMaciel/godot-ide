@@ -118,5 +118,5 @@ func test_strenum_enter_keeps_first_visible_line() -> void:
 	view.set_caret_column(view.get_line(edit_line).length())
 	assert_true(view._try_expand_strenum())
 	await _await_frames(2)
-	assert_gt(view.get_line_count(), _LINES)  # the block added lines
-	assert_eq(view.get_first_visible_line(), top_before)  # but the top held
+	assert_lt(view.get_line_count(), _LINES)  # the sugar line was removed (the file is created elsewhere)
+	assert_eq(view.get_first_visible_line(), top_before)  # the top held

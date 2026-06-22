@@ -16,14 +16,23 @@ func test_expand_produces_holder_class() -> void:
 	assert_contains(out, "const all: Array[StringName] = [north, south]")
 
 
-func test_expand_indented_produces_inner_class() -> void:
-	# An indented strenum becomes an inner `class` (the Enums.Quality.Rare form), not a global holder.
+func test_expand_indented_still_produces_global_holder() -> void:
+	# Folder-based model: every strenum is a standalone class_name file, so even an indented sugar line
+	# expands to the global holder body (no inner-class form anymore).
 	var out := StringEnumExpander.expand("\tstrenum Quality: rare, epic")
-	assert_contains(out, "\tclass Quality:")
-	assert_contains(out, "\t\tconst rare: StringName = &\"quality_rare\"")
-	assert_contains(out, "\t\tconst epic: StringName = &\"quality_epic\"")
-	assert_contains(out, "\t\tconst all: Array[StringName] = [rare, epic]")
-	assert_false("class_name" in out)
+	assert_contains(out, "class_name Quality")
+	assert_contains(out, "const rare: StringName = &\"quality_rare\"")
+	assert_false("class Quality:" in out)
+
+
+func test_enum_name_of() -> void:
+	assert_eq(StringEnumExpander.enum_name_of("strenum Direction: north, south"), "Direction")
+	assert_eq(StringEnumExpander.enum_name_of("var x = 1"), "")
+
+
+func test_file_name_for_snake_cases() -> void:
+	assert_eq(StringEnumExpander.file_name_for("Direction"), "direction.gd")
+	assert_eq(StringEnumExpander.file_name_for("ItemQuality"), "item_quality.gd")
 
 
 func test_expand_non_declaration_returns_empty() -> void:

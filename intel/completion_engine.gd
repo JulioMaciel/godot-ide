@@ -76,34 +76,29 @@ func refresh_file(path: String, text: String) -> void:
 func project_class_names() -> PackedStringArray:
 	return _project_index.class_names()
 
-## Project classes that are generated string-enum holders (for dedicated strenum colouring).
+## Project classes that are string-enum holders — `class_name` files under `strenum/` (for dedicated colouring).
 func strenum_class_names() -> PackedStringArray:
 	return _project_index.strenum_names()
 
-## Qualified inner string-enum holders (`Enums.Quality`) — the return-type picker lists these
-## alongside top-level holders (both map to the `StringName` type).
-func inner_strenum_names() -> PackedStringArray:
-	return _project_index.inner_strenum_names()
+## The `.gd` files in the project's strenum/ folder (drives the strenum panel's fixed tab set).
+func strenum_paths() -> PackedStringArray:
+	return _project_index.strenum_paths()
 
-## Names that get the dedicated string-enum colour in the editor: top-level holder class names plus
-## the leaf names of inner-class holders (`Enums.Quality` → `Quality`). Whole-word keyword colouring
-## can't see the container, so the leaf is coloured — same behaviour/limitation as a top-level holder.
+## The project's strenum folder (`<root>/strenum`), or "" when no project is loaded.
+func strenum_dir() -> String:
+	return _project_index.strenum_dir()
+
+## Names that get the dedicated string-enum colour in the editor: the strenum holder class names.
 func strenum_highlight_names() -> PackedStringArray:
-	var names := _project_index.strenum_names()
-	for qualified in _project_index.inner_strenum_names():
-		var leaf := _leaf_of(qualified)
-		if not (leaf in names):
-			names.append(leaf)
-	return names
+	return _project_index.strenum_names()
 
 ## The project `class_name` declared in `path`, or "" when the file declares none.
 func class_name_at_path(path: String) -> String:
 	return _project_index.class_name_of_path(path)
 
-## True when the class declared in `path` is a generated string-enum holder.
+## True when `path` is a string-enum file (a `class_name` under the project's strenum/ folder).
 func is_strenum_path(path: String) -> bool:
-	var declared := _project_index.class_name_of_path(path)
-	return not declared.is_empty() and _project_index.is_strenum(declared)
+	return _project_index.is_strenum_path(path) and not _project_index.class_name_of_path(path).is_empty()
 
 ## True when `name` is a project `class_name` (a global, uniquely-named symbol — safe to
 ## rename project-wide). Used by F2 to choose project-wide vs current-file scope.
@@ -274,7 +269,7 @@ func locate_definition(text: String, current_path: String, line: int, column: in
 ## Walks a user type and its bases for the source file that declares `member`.
 func _locate_member(type_name: String, member: String) -> Dictionary:
 	if type_name.contains("."):
-		return _locate_inner_member(type_name, member)
+		return {}  # a dotted (qualified enum) receiver — no single declaration line to jump to
 	var current := type_name
 	var visited: Dictionary[String, bool] = {}
 	while not current.is_empty() and not visited.has(current):
@@ -290,17 +285,6 @@ func _locate_member(type_name: String, member: String) -> Dictionary:
 		if current.is_empty():
 			current = _IMPLICIT_BASE
 	return {}
-
-## Locates a member of an inner-class string-enum ("Container.Inner") within the container's file.
-func _locate_inner_member(qualified: String, member: String) -> Dictionary:
-	var parts := qualified.split(".")
-	if parts.size() != 2:
-		return {}
-	var path := _project_index.path_of(parts[0])
-	if path.is_empty():
-		return {}
-	var line := DocumentScanner.inner_member_line(_source_text(path), parts[1], member)
-	return {path = path, line = line} if line >= 0 else {}
 
 # --- Native (engine) documentation target -----------------------------------
 
@@ -800,10 +784,8 @@ func _collect_members(type_name: String, visited: Dictionary[String, bool]) -> A
 		return []
 	visited[type_name] = true
 	if type_name.contains("."):
-		# A dotted type is either a native `enum` (int values) or an inner-class string-enum
-		# (`Enums.Quality` → its `const X: StringName` members).
-		var enum_items := _enum_value_items(type_name)
-		return enum_items if not enum_items.is_empty() else _inner_strenum_members(type_name)
+		# A dotted type is a qualified `enum` (`Class.Enum` → its int values).
+		return _enum_value_items(type_name)
 	if ClassDB.class_exists(type_name):
 		return ClassDbIndex.members_of(type_name)
 	if BuiltinTypeMembers.has_type(type_name):
@@ -836,16 +818,6 @@ func _enum_value_items(qualified: String) -> Array[CompletionItem]:
 	for value in values:
 		items.append(CompletionItem.new(value, CompletionItem.Kind.CONSTANT, "", "int", CompletionItem.LOC_LOCAL))
 	return items
-
-## Members of an inner-class string-enum ("Container.Inner") — its `const X: StringName` set.
-func _inner_strenum_members(qualified: String) -> Array[CompletionItem]:
-	var parts := qualified.split(".")
-	if parts.size() != 2:
-		return []
-	var path := _project_index.path_of(parts[0])
-	if path.is_empty():
-		return []
-	return DocumentScanner.inner_class_members(_source_text(path), parts[1])
 
 func _self_completions(text: String) -> Array[CompletionItem]:
 	var items := DocumentScanner.local_symbols(text)
@@ -896,8 +868,8 @@ func _qualify_current_enum(text: String, enum_name: String) -> String:
 
 # --- Call-argument strenum binding --------------------------------------------
 
-## The qualified strenum the argument at this caret should be (`Enums.Quality`), or "" when the
-## caret isn't an argument bound to a strenum. Public so the argument validator lint can reuse it.
+## The strenum holder the argument at this caret should be (`Quality`), or "" when the caret isn't
+## an argument bound to a strenum. Public so the argument validator lint can reuse it.
 func expected_strenum_at(text: String, line: int, column: int) -> String:
 	var ctx := _argument_context(_line_prefix(text, line, column))
 	if ctx.is_empty():
@@ -916,7 +888,7 @@ func expected_strenum_at(text: String, line: int, column: int) -> String:
 	var param_name: String = param.get("name", "")
 	return _param_strenum(owner_source, fn_name, param_name)
 
-## True when `qualified` names a known string-enum (top-level holder or inner-class holder).
+## True when `name` names a known string-enum (a `class_name` holder under strenum/).
 func is_known_strenum(qualified: String) -> bool:
 	return _is_known_strenum(qualified)
 
@@ -929,9 +901,9 @@ func strenum_member_values(qualified: String) -> PackedStringArray:
 	return out
 
 ## The fully-qualified member names of an enum-like Dictionary key type — used to fill an enum-keyed
-## Dictionary literal. Covers a native `enum` (`Class.Enum` → `Class.Enum.MEMBER`), an inner-class
-## strenum (`Enums.Quality` → `Enums.Quality.Rare`), and a global strenum holder (`Direction` →
-## `Direction.south`). Returns [] when `key_type` is not an enum-like type with resolvable members.
+## Dictionary literal. Covers a native `enum` (`Class.Enum` → `Class.Enum.MEMBER`) and a strenum
+## holder (`Direction` → `Direction.south`). Returns [] when `key_type` is not an enum-like type with
+## resolvable members.
 func enum_key_names(text: String, key_type: String) -> PackedStringArray:
 	var out := PackedStringArray()
 	# A dotted type (`GE.DMG`, `Enums.Quality`) resolves to ONLY its own enum/strenum members (no base
@@ -1046,24 +1018,17 @@ func _param_strenum(owner_source: String, fn_name: String, param_name: String) -
 	return _strenum_by_leaf(param_name)
 
 func _is_known_strenum(qualified: String) -> bool:
-	return _project_index.is_inner_strenum(qualified) or _project_index.is_strenum(qualified)
+	return _project_index.is_strenum(qualified)
 
-## The known strenum whose leaf name equals `leaf` (case-insensitive), inner enums first, or "".
+## The known strenum whose class name equals `leaf` (case-insensitive), or "".
 func _strenum_by_leaf(leaf: String) -> String:
 	if leaf.is_empty():
 		return ""
 	var target := leaf.to_lower()
-	for q in _project_index.inner_strenum_names():
-		if _leaf_of(q).to_lower() == target:
-			return q
 	for q in _project_index.strenum_names():
 		if q.to_lower() == target:
 			return q
 	return ""
-
-func _leaf_of(qualified: String) -> String:
-	var dot := qualified.rfind(".")
-	return qualified.substr(dot + 1) if dot >= 0 else qualified
 
 func _trailing_identifier(s: String) -> String:
 	var start := s.length()

@@ -62,8 +62,12 @@ func test_class_name_at_path_reflects_indexed_file() -> void:
 
 
 func test_is_strenum_path_for_holder() -> void:
-	_engine.refresh_file("res://dir.gd", "class_name Direction\nconst all: Array[StringName] = [north]")
-	assert_true(_engine.is_strenum_path("res://dir.gd"))
+	# Folder-based: a class_name file under strenum/ is a strenum; the same elsewhere is not.
+	_engine.set_project("res://proj")
+	_engine.refresh_file("res://proj/strenum/direction.gd", "class_name Direction\nconst north: StringName = &\"direction_north\"")
+	assert_true(_engine.is_strenum_path("res://proj/strenum/direction.gd"))
+	_engine.refresh_file("res://proj/other.gd", "class_name Other\nextends Node")
+	assert_false(_engine.is_strenum_path("res://proj/other.gd"))
 
 
 func test_classify_token_numeric_vs_builtin() -> void:
@@ -198,86 +202,79 @@ func test_inferred_decl_type_empty_when_already_typed_or_ambiguous() -> void:
 	assert_eq(_engine.inferred_decl_type("", "func foo() -> void:"), "")  # not a declaration
 
 
-func test_inner_strenum_chain_completion() -> void:
-	# `Enums.Quality.Rare` form: container class_name with inner `class Quality:` holding StringName consts.
-	var enums := "class_name Enums\n\nclass Quality:\n\tconst Rare: StringName = &\"quality_rare\"\n\tconst Epic: StringName = &\"quality_epic\""
-	_engine.refresh_file("res://enums.gd", enums)
-	_engine.set_text_provider(func(p: String) -> String: return enums if p == "res://enums.gd" else "")
-	# `Enums.` lists the inner enum class.
-	var top := "var q = Enums."
-	assert_has(_texts(_engine.complete(top, 0, top.length())), "Quality")
-	# `Enums.Quality.` lists its StringName members.
-	var deep := "var q = Enums.Quality."
+const _QUALITY_PATH := "res://proj/strenum/quality.gd"
+const _QUALITY_SRC := "class_name Quality\nconst Rare: StringName = &\"quality_rare\"\nconst Epic: StringName = &\"quality_epic\""
+
+
+## Seeds the engine with a folder-based strenum (class_name Quality under strenum/).
+func _with_strenum() -> void:
+	_engine.set_project("res://proj")
+	_engine.refresh_file(_QUALITY_PATH, _QUALITY_SRC)
+	_engine.set_text_provider(func(p: String) -> String: return _QUALITY_SRC if p == _QUALITY_PATH else "")
+
+
+func test_strenum_member_completion() -> void:
+	# `Quality.` lists the strenum's StringName members directly (a standalone class_name holder).
+	_with_strenum()
+	var deep := "var q = Quality."
 	assert_has_all(_texts(_engine.complete(deep, 0, deep.length())), ["Rare", "Epic"])
 
 
-func test_inner_strenum_member_type_is_stringname() -> void:
-	# Auto-type-by-value: `var q := Enums.Quality.Rare` infers StringName.
-	var enums := "class_name Enums\n\nclass Quality:\n\tconst Rare: StringName = &\"quality_rare\""
-	_engine.refresh_file("res://enums.gd", enums)
-	_engine.set_text_provider(func(p: String) -> String: return enums if p == "res://enums.gd" else "")
-	assert_eq(_engine.infer_type("", "Enums.Quality.Rare"), "StringName")
-
-
-func _with_enums() -> void:
-	var enums := "class_name Enums\n\nclass Quality:\n\tconst Rare: StringName = &\"quality_rare\"\n\tconst Epic: StringName = &\"quality_epic\""
-	_engine.refresh_file("res://enums.gd", enums)
-	_engine.set_text_provider(func(p: String) -> String: return enums if p == "res://enums.gd" else "")
+func test_strenum_member_type_is_stringname() -> void:
+	# Auto-type-by-value: `var q := Quality.Rare` infers StringName.
+	_with_strenum()
+	assert_eq(_engine.infer_type("", "Quality.Rare"), "StringName")
 
 
 func test_argument_completion_binds_strenum_by_param_name() -> void:
-	_with_enums()
-	# Param `quality` name-matches strenum leaf `Quality`; filling the arg offers its options.
+	_with_strenum()
+	# Param `quality` name-matches the strenum class `Quality`; filling the arg offers its options.
 	var doc := "func apply(quality: StringName) -> void:\n\tpass\nfunc use():\n\tapply("
-	assert_has_all(_texts(_engine.complete(doc, 3, 7)), ["Enums.Quality.Rare", "Enums.Quality.Epic"])
+	assert_has_all(_texts(_engine.complete(doc, 3, 7)), ["Quality.Rare", "Quality.Epic"])
 
 
 func test_argument_completion_binds_strenum_by_hint() -> void:
-	_with_enums()
+	_with_strenum()
 	# Param `mode` doesn't name-match, but a `## @strenum` hint binds it.
-	var doc := "## @strenum mode: Enums.Quality\nfunc apply(mode: StringName) -> void:\n\tpass\nfunc use():\n\tapply("
-	assert_has(_texts(_engine.complete(doc, 4, 7)), "Enums.Quality.Rare")
+	var doc := "## @strenum mode: Quality\nfunc apply(mode: StringName) -> void:\n\tpass\nfunc use():\n\tapply("
+	assert_has(_texts(_engine.complete(doc, 4, 7)), "Quality.Rare")
 
 
 func test_argument_completion_skips_non_stringname_param() -> void:
-	_with_enums()
+	_with_strenum()
 	var doc := "func apply(quality: int) -> void:\n\tpass\nfunc use():\n\tapply("
-	assert_false("Enums.Quality.Rare" in _texts(_engine.complete(doc, 3, 7)))
+	assert_false("Quality.Rare" in _texts(_engine.complete(doc, 3, 7)))
 
 
 func test_argument_completion_for_receiver_method() -> void:
 	# Binding resolves through a receiver's type up to the method's project source.
-	var enums := "class_name Enums\n\nclass Quality:\n\tconst Rare: StringName = &\"quality_rare\""
+	_with_strenum()
 	var player := "class_name Player\nextends Node\nfunc set_quality(quality: StringName) -> void:\n\tpass"
-	_engine.refresh_file("res://enums.gd", enums)
-	_engine.refresh_file("res://player.gd", player)
+	_engine.refresh_file("res://proj/player.gd", player)
 	_engine.set_text_provider(func(p: String) -> String:
-		if p == "res://enums.gd": return enums
-		if p == "res://player.gd": return player
+		if p == _QUALITY_PATH: return _QUALITY_SRC
+		if p == "res://proj/player.gd": return player
 		return "")
 	var doc := "func use():\n\tvar p := Player.new()\n\tp.set_quality("
-	assert_has(_texts(_engine.complete(doc, 2, 15)), "Enums.Quality.Rare")
+	assert_has(_texts(_engine.complete(doc, 2, 15)), "Quality.Rare")
 
 
 func test_argument_completion_at_second_argument() -> void:
-	_with_enums()
+	_with_strenum()
 	# arg_index 1 (after the comma) binds to the second parameter `quality`.
 	var doc := "func apply(count: int, quality: StringName) -> void:\n\tpass\nfunc use():\n\tapply(1, "
-	assert_has(_texts(_engine.complete(doc, 3, 10)), "Enums.Quality.Rare")
+	assert_has(_texts(_engine.complete(doc, 3, 10)), "Quality.Rare")
 
 
-func test_locate_definition_inner_strenum_member() -> void:
-	# F12 on `Rare` in `Enums.Quality.Rare` resolves to the inner const's line in the container file.
-	var enums := "class_name Enums\n\nclass Quality:\n\tconst Rare: StringName = &\"quality_rare\"\n\tconst Epic: StringName = &\"quality_epic\""
-	_engine.refresh_file("res://enums.gd", enums)
-	_engine.set_text_provider(func(p: String) -> String: return enums if p == "res://enums.gd" else "")
-	var doc := "var q := Enums.Quality.Rare"
-	var loc := _engine.locate_definition(doc, "res://doc.gd", 0, 24)  # caret on "Rare"
-	assert_eq(loc.path, "res://enums.gd")
-	assert_eq(loc.line, 3)
+func test_locate_definition_strenum_member() -> void:
+	# F12 on `Rare` in `Quality.Rare` resolves to the const's line in the standalone strenum file.
+	_with_strenum()
+	var doc := "var q := Quality.Rare"
+	var loc := _engine.locate_definition(doc, "res://doc.gd", 0, 19)  # caret on "Rare"
+	assert_eq(loc.path, _QUALITY_PATH)
+	assert_eq(loc.line, 1)  # `const Rare: …` is line 1 (line 0 is `class_name Quality`)
 
 
-func test_strenum_highlight_names_includes_inner_leaves() -> void:
-	_with_enums()
-	# The inner enum leaf gets the strenum colour like a top-level holder name.
+func test_strenum_highlight_names_lists_holders() -> void:
+	_with_strenum()
 	assert_has(_engine.strenum_highlight_names(), "Quality")

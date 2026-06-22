@@ -7,27 +7,36 @@ signal tab_activated(path: String)
 signal tab_close_requested(path: String)
 signal tab_context_requested(path: String, screen_pos: Vector2)
 signal drop_forwarded(global_pos: Vector2, path: String)
+## The tab order changed via in-strip drag reorder (reorderable strips only); carries the new order.
+signal tabs_reordered(ordered: Array[String])
 
 var _paths: Array[String] = []
 var _pinned: Dictionary[String, bool] = {}  # pinned paths (kept out of bulk-close, marked 📌)
+# Reorderable mode (the strenum panel): an in-strip drag reorders tabs instead of the custom
+# cross-group move. We do the reorder ourselves (a self-contained drag payload), so it works headless.
+var _reorderable: bool = false
 # path → class colour resolver (set by the shell). TabBar can't tint a tab's title text, so a file's
 # class colour is shown as a small square swatch icon instead; a transparent result means "no swatch".
 var _color_resolver := Callable()
 
 ## Drag payload key (a tab being dragged carries its document path); see _get_drag_data.
 const DRAG_TAB_KEY := &"tab_path"
+## Reorder drag payload key (a reorderable strip drags a tab's source index for an in-strip move).
+const DRAG_REORDER_KEY := &"tab_reorder_from"
 const _SWATCH_SIZE := 10
 
 func _ready() -> void:
 	tab_close_display_policy = TabBar.CLOSE_BUTTON_SHOW_NEVER  # middle-click closes (see _gui_input)
 	tab_alignment = TabBar.ALIGNMENT_LEFT
-	# Custom drag (a tab → another editor group / a split edge) replaces native within-bar rearrange.
+	# Custom drag (a tab → another editor group / a split edge, OR an in-strip reorder) replaces native
+	# within-bar rearrange entirely — we resolve the drop ourselves (works headless), so keep it off.
 	drag_to_rearrange_enabled = false
 	clip_tabs = false
 	tab_selected.connect(_on_tab_selected)
 	tab_close_pressed.connect(_on_tab_close_pressed)
 
-## A dragged tab carries its document path; the receiving editor group resolves the source + moves it.
+## A dragged tab carries its document path (cross-group move); a reorderable strip instead carries the
+## dragged tab's source index for an in-strip reorder, resolved in `_drop_data`.
 func _get_drag_data(at_position: Vector2) -> Variant:
 	var idx := get_tab_idx_at_point(at_position)
 	if idx == -1 or idx >= _paths.size():
@@ -35,16 +44,56 @@ func _get_drag_data(at_position: Vector2) -> Variant:
 	var preview := Label.new()
 	preview.text = get_tab_title(idx)
 	set_drag_preview(preview)
+	if _reorderable:
+		return {DRAG_REORDER_KEY: idx}
 	return {DRAG_TAB_KEY: _paths[idx]}
 
-## Drop target for a tab dragged from elsewhere onto this strip — always treated as "move into
-## this group" (never a split), regardless of where on the strip it lands. The owning EditorGroup
-## resolves the rest (see `EditorGroup._on_tab_strip_drop`).
+## Drop target. A normal strip accepts a cross-group tab (move into this group); a reorderable strip
+## accepts only its own in-strip reorder payload.
 func _can_drop_data(_at_position: Vector2, data: Variant) -> bool:
+	if _reorderable:
+		return data is Dictionary and data.has(DRAG_REORDER_KEY)
 	return data is Dictionary and data.has(DRAG_TAB_KEY)
 
 func _drop_data(at_position: Vector2, data: Variant) -> void:
+	if _reorderable and data is Dictionary and data.has(DRAG_REORDER_KEY):
+		var to_index := get_tab_idx_at_point(at_position)
+		if to_index == -1:
+			to_index = _paths.size() - 1  # dropped past the last tab → move to the end
+		apply_reorder(int(data[DRAG_REORDER_KEY]), to_index)
+		return
 	drop_forwarded.emit(get_global_transform() * at_position, data[DRAG_TAB_KEY])
+
+# --- In-strip reorder (the strenum panel) -----------------------------------
+
+## Enables in-strip drag reorder (the strenum panel uses this; main editor strips drag across groups
+## instead). Idempotent — just flips the mode; the drag handlers above branch on it.
+func set_reorderable(enabled: bool) -> void:
+	_reorderable = enabled
+
+## Reorder: moves the tab + its `_paths` entry from `from_index` to `to_index`, keeping them aligned,
+## then emits the new order. Drives both the in-strip drag drop and tests (called directly).
+func apply_reorder(from_index: int, to_index: int) -> void:
+	if from_index < 0 or from_index >= _paths.size():
+		return
+	to_index = clampi(to_index, 0, _paths.size() - 1)
+	if from_index == to_index:
+		return
+	move_tab(from_index, to_index)
+	_sync_path_move(from_index, to_index)
+
+## Moves the `_paths` entry from `from_index` to `to_index` (no TabBar mutation — the caller handles
+## that) and emits the new order. No-op for an out-of-range source.
+func _sync_path_move(from_index: int, to_index: int) -> void:
+	if from_index < 0 or from_index >= _paths.size():
+		return
+	to_index = clampi(to_index, 0, _paths.size() - 1)
+	if from_index == to_index:
+		return
+	var path := _paths[from_index]
+	_paths.remove_at(from_index)
+	_paths.insert(to_index, path)
+	tabs_reordered.emit(ordered_paths())
 
 func _gui_input(event: InputEvent) -> void:
 	if not (event is InputEventMouseButton) or not event.pressed:

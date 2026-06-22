@@ -17,6 +17,61 @@ when in doubt, `CLAUDE.md` reflects the current standing decision.
 
 ---
 
+## 2026-06-22 — Strenum rework: folder-based standalone files + dedicated tabs panel
+
+**Why.** Strenums used to come in two shapes — a global `class_name` holder and inner-class
+containers (`class_name Enums` → `class Quality:` → `Enums.Quality.Rare`). The container form forced
+references through a holder and made detection content-based (regex for `const all: Array[StringName]`).
+The user wanted strenums organized as **one file each under a `strenum/` folder at project root**,
+called directly by name (`Quality.rare`), plus a dedicated hideable tabs panel for them.
+
+**Storage model — folder-based, inner form removed.** A strenum is now simply a `class_name` file
+whose path is under `<root>/strenum`. `ProjectClassIndex` records `_strenum_dir` in `build(root_dir)`
+and flags `_strenum[declared]` when `is_strenum_path(path)`; the content check (`is_string_enum_holder`)
+and all inner-class machinery were **deleted** across `ProjectClassIndex` (`_inner_strenum`,
+`inner_strenum_names`, `is_inner_strenum`, `_clear_inner_strenum`), `DocumentScanner`
+(`is_string_enum_holder`, `inner_classes`, `inner_strenum_classes`, `inner_class_body`,
+`inner_class_members`, `inner_member_line`, the `_re_strenum_holder`/`_re_strenum_const`/`_indent_len`
+that only served them), and `CompletionEngine` (`inner_strenum_names`, `_inner_strenum_members`,
+`_locate_inner_member`, the dotted inner branch in `_collect_members`/`_locate_member`, `_leaf_of`).
+Key simplification: a standalone `class_name Quality` with `const rare: StringName` resolves
+`Quality.rare` through the **generic class-member path** already — so strenum-ness now only drives
+syntax colour (`strenum_highlight_names`), the return-type picker (`ReturnTypeCatalog` lost its
+`inner_strenums` param), argument binding/lint (`_strenum_by_leaf` maps a param leaf → strenum
+`class_name`), and the panel. `StringEnumExpander` is single-form now (`_expand_inner` gone) and gained
+`enum_name_of` / `file_name_for`.
+
+**Sugar creates a file.** `CodeEditorView._try_expand_strenum` no longer expands inline — on Enter it
+removes the `strenum Name: a, b` line and emits `strenum_file_requested(decl_line)`. The shell
+(`_on_strenum_file_requested`) writes `strenum/<name>.gd` (via `_write_file`), indexes + re-highlights
+it, and reveals it in the panel. The "Convert to string enum" context action (`_convert_enum`) routes
+through the same path (removes the `enum {}` block, creates the file).
+
+**The strenum panel** (`ui/strenum_panel.gd`, `StrenumPanel extends PanelContainer`). A hideable bottom
+dock (`Ctrl+Shift+E`, rebindable; default `KEY_E|CTRL|SHIFT`) with a header (collapse-to-header + ✕). It
+hosts **one dedicated `EditorGroup`** built by the shell and run through a strenum-specific wiring
+(`_register_strenum_group` + `_on_strenum_opened`/`_on_strenum_active`/`_on_strenum_closed`) that reuses
+`_create_view` (full editing/completion/diagnostics) but with no close button, no split, no tab context
+menu. The group lives **outside** the split tree, so the shell's lookups were made strenum-aware:
+`_group_of` (tree ∪ strenum group) backs `_doc_anywhere`/`_view_anywhere`/`_focus_path`/`_persist`, and
+`_managed_groups` (tree + strenum group) backs `_all_views`/`_autosave_modified`. `_set_active_group`
+and `_on_view_focus_entered` ignore the strenum group so focusing a strenum editor never retargets
+opens/saves. Tabs are **reorderable** via a new opt-in `TabStrip.set_reorderable(true)`: an in-strip
+drag carries `DRAG_REORDER_KEY` (the source index) and `_drop_data` calls `apply_reorder(from, to)`,
+which moves the tab + its `_paths` entry and emits `tabs_reordered` — done ourselves (no native TabBar
+rearrange) so it works headless. (Aside: GDScript can't `super._get_drag_data()` on an engine virtual —
+that's why we don't defer to native rearrange.) Order + open-state persist via Settings
+(`STRENUM_TAB_ORDER` / `STRENUM_PANEL_OPEN`); `_ordered_strenum_paths` replays the saved order.
+
+**Go-to-def.** `_go_to_definition_at` routes a definition whose path is a strenum file to
+`_reveal_strenum` (panel) instead of the main editor.
+
+**Tests.** Updated `project_class_index`/`completion_engine`/`document_scanner`/`strenum_arg_lint`/
+`return_type_catalog`/`diagnostics_controller`/`string_enum_expander`/`scroll_anchor` to folder-based,
+flat `Name.member` strenums (all inner-class cases dropped); added `strenum_panel_test` (open/collapse,
+reorder-keeps-`_paths`-synced) and `strenum_sugar_test` (Enter emits the request + removes the line).
+Full suite green (620), parse-clean, EXE built.
+
 ## 2026-06-22 — Move line / selection up & down (Alt+Up / Alt+Down)
 
 Added the common IDE gesture: move the focused line — or the whole selected block — one row up/down,

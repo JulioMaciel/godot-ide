@@ -26,6 +26,8 @@ var _status_bar: StatusBar
 var _dock_host: Control                 # holds the editor group(s) + the docs overlay (overlay/dock)
 var _docs_overlay: DocsOverlay
 var _docs_mode: DocsOverlay.Dock = DocsOverlay.Dock.OVERLAY
+var _strenum_panel: StrenumPanel       # dedicated dock for strenum files (one editable tab each)
+var _strenum_group: EditorGroup        # the panel's editor group (not part of the split tree)
 var _open_file_dialog: FileDialog
 var _open_folder_dialog: FileDialog
 var _show_hidden_button: Button
@@ -88,6 +90,7 @@ func _ready() -> void:
 	_setup_search()
 	_setup_traits()
 	_setup_diagnostics()
+	_setup_strenum_panel()
 	_restore_last_project()
 	_restore_session()
 	_start_session_autosave()
@@ -288,6 +291,15 @@ func _build_ui() -> void:
 	_problems_panel = ProblemsPanel.new()
 	root_vbox.add_child(_problems_panel)
 
+	# String-enum panel, docked at the bottom (hidden until Ctrl+Shift+E / a go-to-def reveal). Hosts a
+	# dedicated editor group with one non-closable, reorderable tab per file under strenum/.
+	_strenum_panel = StrenumPanel.new()
+	root_vbox.add_child(_strenum_panel)
+	_strenum_panel.close_requested.connect(_on_strenum_close)
+	_strenum_group = EditorGroup.new()
+	_strenum_panel.mount(_strenum_group)        # group enters the tree → its tab strip's _ready runs
+	_register_strenum_group(_strenum_group)     # …so set_reorderable(true) here isn't reset by _ready
+
 	_status_bar = StatusBar.new()
 	root_vbox.add_child(_status_bar)
 
@@ -429,6 +441,10 @@ func _register_group(group: EditorGroup) -> void:
 ## counts as a navigation. Tab switches reach the tracker via _on_active_changed; this covers the
 ## click-into-another-panel case so Back/Forward spans panels, not just the primary one.
 func _on_view_focus_entered(group: EditorGroup) -> void:
+	# Focusing a strenum-panel editor must NOT make it the "active group" (which would retarget opens /
+	# Ctrl+S to the panel). Editing still works — the view holds keyboard focus regardless.
+	if group == _strenum_group:
+		return
 	_set_active_group(group)
 	if group.active_view != null and group.active_view.document != null \
 			and not _is_doc_path(group.active_view.document.path):
@@ -448,27 +464,176 @@ func _set_active_group(group: EditorGroup) -> void:
 
 # --- Cross-group lookups (one document lives in exactly one group) ----------
 
-func _doc_anywhere(path: String) -> EditorDocument:
+## The group holding `path` — a split-tree leaf, or the strenum panel's group. null when nowhere.
+func _group_of(path: String) -> EditorGroup:
 	var group := _tree.group_of(path)
+	if group != null:
+		return group
+	if _strenum_group != null and _strenum_group.has(path):
+		return _strenum_group
+	return null
+
+func _doc_anywhere(path: String) -> EditorDocument:
+	var group := _group_of(path)
 	return group.store.get_document(path) if group != null else null
 
 func _view_anywhere(path: String) -> CodeEditorView:
-	var group := _tree.group_of(path)
-	return group.views[path] if group != null else null
+	var group := _group_of(path)
+	return group.views[path] if group != null and group.views.has(path) else null
 
 ## Focuses `path` in whichever group already holds it (no-op when not open anywhere).
 func _focus_path(path: String) -> void:
-	var group := _tree.group_of(path)
+	var group := _group_of(path)
 	if group != null:
 		group.store.set_active(path)
 
-## Every open view across all groups (autosave / highlighter rebuild / tab-size apply / session).
+## Every open code view (split-tree groups + the strenum panel): highlighter rebuild / tab-size /
+## autosave. Doc-page tabs (godot-doc://) are excluded — they aren't CodeEditorViews.
 func _all_views() -> Array[CodeEditorView]:
 	var out: Array[CodeEditorView] = []
-	for group in _tree.groups():
+	for group in _managed_groups():
 		for path in group.views:
 			out.append(group.views[path])
 	return out
+
+## All editor groups whose code views the shell manages for save/highlight/tab-size: the split-tree
+## leaves plus the strenum panel's group (which lives outside the tree).
+func _managed_groups() -> Array[EditorGroup]:
+	var groups := _tree.groups()
+	if _strenum_group != null:
+		groups.append(_strenum_group)
+	return groups
+
+# --- Strenum panel ----------------------------------------------------------
+
+## Wires the strenum panel's editor group: it reuses the normal view stack (full editing / completion /
+## diagnostics via `_create_view`) but with strenum-specific open/active/close handlers — no close
+## button, no split, no tab context menu. Tabs are reorderable and the new order is persisted.
+func _register_strenum_group(group: EditorGroup) -> void:
+	group.store.document_opened.connect(_on_strenum_opened.bind(group))
+	group.store.document_closed.connect(_on_strenum_closed.bind(group))
+	group.store.active_document_changed.connect(_on_strenum_active.bind(group))
+	group.store.document_modified.connect(group.tab_strip.update_modified)
+	group.tab_strip.set_color_resolver(_tab_swatch_color_for_path)
+	group.tab_strip.tab_activated.connect(_on_tab_activated.bind(group))
+	group.tab_strip.set_reorderable(true)
+	group.tab_strip.tabs_reordered.connect(_on_strenum_reordered)
+
+func _on_strenum_opened(doc: EditorDocument, group: EditorGroup) -> void:
+	_engine.refresh_file(doc.path, doc.text)
+	group.views[doc.path] = _create_view(doc, group)
+	group.tab_strip.add_document(doc)
+
+func _on_strenum_active(doc: EditorDocument, group: EditorGroup) -> void:
+	if group.active_view != null:
+		group.active_view.visible = false
+		group.active_view = null
+	if group.views.has(doc.path):
+		var view: CodeEditorView = group.views[doc.path]
+		view.visible = true
+		view.queue_redraw()
+		if not _restoring:  # don't steal focus from the main editor during startup populate
+			view.grab_focus()
+		group.active_view = view
+	group.tab_strip.set_active(doc.path)
+	if _diagnostics != null and not _restoring:
+		_diagnostics.check(doc.path)
+		_diagnostics.request_lint(doc.path, doc.text)
+
+func _on_strenum_closed(path: String, group: EditorGroup) -> void:
+	group.tab_strip.remove_document(path)
+	if group.views.has(path):
+		var view: CodeEditorView = group.views[path]
+		if view == group.active_view:
+			group.active_view = null
+		view.queue_free()
+		group.views.erase(path)
+	_unvalidated.erase(path)
+
+func _on_strenum_reordered(ordered: Array[String]) -> void:
+	Settings.set_string_array(SettingsKeys.SECTION_EDITOR, SettingsKeys.STRENUM_TAB_ORDER, PackedStringArray(ordered))
+
+## Opens every strenum file (strenum/*.gd) as a tab in the panel, honouring the saved order; files
+## already open stay in place. Called once the project index is built and after a strenum is created.
+func _populate_strenum_panel() -> void:
+	if _strenum_group == null:
+		return
+	for path in _ordered_strenum_paths():
+		if not _strenum_group.has(path):
+			_strenum_group.store.open(path, _file_text(path))
+
+## strenum/*.gd ordered by the persisted tab order (known paths first in saved order; new files
+## appended in folder order). Drops saved entries no longer on disk.
+func _ordered_strenum_paths() -> PackedStringArray:
+	var available := _engine.strenum_paths()
+	var out := PackedStringArray()
+	for path in Settings.get_string_array(SettingsKeys.SECTION_EDITOR, SettingsKeys.STRENUM_TAB_ORDER, PackedStringArray()):
+		if path in available:
+			out.append(path)
+	for path in available:
+		if not (path in out):
+			out.append(path)
+	return out
+
+## Reveals `path` in the strenum panel (opening its tab if needed) and shows + un-collapses the panel.
+func _reveal_strenum(path: String) -> void:
+	if _strenum_group == null:
+		return
+	_strenum_panel.open()
+	_strenum_panel.set_collapsed(false)
+	if not _strenum_group.has(path):
+		_strenum_group.store.open(path, _file_text(path))
+	else:
+		_strenum_group.store.set_active(path)
+
+## Enter on a `strenum Name: a, b` line: create strenum/<name>.gd (unless it already exists) from the
+## sugar, index + highlight it, and reveal it in the panel.
+func _on_strenum_file_requested(decl_line: String) -> void:
+	var dir := _engine.strenum_dir()
+	if dir.is_empty():
+		return
+	var enum_name := StringEnumExpander.enum_name_of(decl_line)
+	if enum_name.is_empty():
+		return
+	var path := dir.path_join(StringEnumExpander.file_name_for(enum_name))
+	if not FileAccess.file_exists(path):
+		var body := StringEnumExpander.expand(decl_line)
+		if body.is_empty():
+			return
+		DirAccess.make_dir_recursive_absolute(dir)
+		_write_file(path, body)
+		_engine.refresh_file(path, body)
+		_file_tree.refresh()
+		_rebuild_highlighters()  # the new strenum's name now colours in already-open files
+		DebugLog.line("[strenum] created %s" % path)
+	_reveal_strenum(path)
+
+## Populates the strenum panel from the current project and restores its last open state. Runs during
+## startup with `_restoring` set so the populate doesn't steal focus or spawn a diagnostics pass per tab.
+func _setup_strenum_panel() -> void:
+	_restoring = true
+	_populate_strenum_panel()
+	_restoring = false
+	if Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.STRENUM_PANEL_OPEN, false):
+		_strenum_panel.open()
+
+## Toggle the strenum panel (Ctrl+Shift+E). Re-populates first so any file added since startup shows.
+func _toggle_strenum_panel() -> void:
+	_populate_strenum_panel()
+	_strenum_panel.toggle()
+	Settings.set_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.STRENUM_PANEL_OPEN, _strenum_panel.is_open())
+
+func _on_strenum_close() -> void:
+	_strenum_panel.close()
+	Settings.set_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.STRENUM_PANEL_OPEN, false)
+
+## Clears the strenum panel's tabs and repopulates from the newly-opened project (on a folder switch).
+func _reset_strenum_panel() -> void:
+	if _strenum_group == null:
+		return
+	for path in _strenum_group.tab_strip.ordered_paths():
+		_strenum_group.store.close(path)
+	_setup_strenum_panel()
 
 # --- Split editor groups ----------------------------------------------------
 
@@ -625,6 +790,7 @@ func _create_view(doc: EditorDocument, group: EditorGroup) -> CodeEditorView:
 	view.set_enum_key_provider(_engine.enum_key_names)
 	view.set_completion_trigger_check(_is_completion_trigger)
 	view.go_to_definition_requested.connect(_go_to_definition_at.bind(view))
+	view.strenum_file_requested.connect(_on_strenum_file_requested)
 	return view
 
 ## True when a key event matches the (rebindable) force-completion shortcut. Injected into every
@@ -777,6 +943,7 @@ func _on_folder_selected(dir: String) -> void:
 		_trait.build(dir)
 	_file_tree.set_root(dir)
 	Settings.set_string(SettingsKeys.SECTION_EDITOR, SettingsKeys.LAST_PROJECT_DIR, dir)
+	_reset_strenum_panel()  # the new project has its own strenum/ folder
 
 func _on_file_requested(path: String, mode: int) -> void:
 	match mode:
@@ -1080,8 +1247,7 @@ func _show_return_type_menu(view: CodeEditorView, line: int, screen_pos: Vector2
 		ReturnTypeLayoutStore.current(),
 		DocumentScanner.enum_values(view.text),
 		_engine.project_class_names(),
-		_engine.strenum_class_names(),
-		_engine.inner_strenum_names())
+		_engine.strenum_class_names())
 	var entries: Array = []
 	for entry in tree:
 		if entry.has("group"):
@@ -1254,10 +1420,9 @@ func _on_bulk_color(category_id: StringName) -> void:
 	else:
 		_open_color_dialog(category_id)
 
-## Converts the `enum Name { … }` block (matched by name) under the cursor into the IDE's string-enum
-## holder class. Goes straight to the expanded form — the intermediate `strenum Name: a, b` sugar line
-## isn't valid GDScript on its own (it only expands via Enter while typing), so a menu action that left
-## it unexpanded in the file would hand back uncompilable code.
+## Converts the `enum Name { … }` block (matched by name) under the cursor into a string-enum: the
+## block is removed from this file and a standalone `strenum/<name>.gd` holder is created (and revealed
+## in the strenum panel), matching the folder-based strenum model.
 func _convert_enum(enum_name: String) -> void:
 	if _active_group.active_view == null:
 		return
@@ -1269,11 +1434,9 @@ func _convert_enum(enum_name: String) -> void:
 	var strenum := EnumStrenumConvert.to_strenum(m.get_string(0))
 	if strenum.is_empty():
 		return
-	var expanded := StringEnumExpander.expand(strenum)
-	if expanded.is_empty():
-		return
-	var new_text := text.substr(0, m.get_start()) + expanded + text.substr(m.get_end())
+	var new_text := text.substr(0, m.get_start()) + text.substr(m.get_end())
 	_active_group.active_view.set_document_text(new_text, text.substr(0, m.get_start()).count("\n"), 0)
+	_on_strenum_file_requested(strenum)
 
 ## Converts a `strenum Name: …` line under the cursor back to a default `enum` (indent preserved).
 func _convert_strenum(line: int) -> void:
@@ -1321,7 +1484,7 @@ func _save_active() -> void:
 
 func _autosave_modified() -> void:
 	var count := 0
-	for group in _tree.groups():
+	for group in _managed_groups():
 		for path in group.views:
 			var doc := group.store.get_document(path)
 			if doc != null and doc.is_modified:
@@ -1333,7 +1496,7 @@ func _autosave_modified() -> void:
 func _persist(doc: EditorDocument) -> void:
 	if not DocumentSaver.save_to_disk(doc):
 		return
-	var group := _tree.group_of(doc.path)
+	var group := _group_of(doc.path)
 	if group != null:
 		group.store.mark_saved(doc.path)
 	_engine.refresh_file(doc.path, doc.text)
@@ -1543,6 +1706,8 @@ func _dispatch_shortcut(action: StringName) -> void:
 			_scan_runner.start()
 		ShortcutActions.TOGGLE_DOCS:
 			_toggle_docs()
+		ShortcutActions.TOGGLE_STRENUM:
+			_toggle_strenum_panel()
 		ShortcutActions.TOGGLE_COMMENT:
 			_toggle_comment_active()
 		ShortcutActions.NAVIGATE_BACK:
@@ -1732,6 +1897,14 @@ func _go_to_definition_at(line: int, column: int, view: CodeEditorView) -> void:
 		return
 	var loc := _engine.locate_definition(view.text, view.document.path, line, column)
 	if not loc.is_empty():
+		# A strenum definition opens in the dedicated panel (not the main editor), per the strenum model.
+		if _engine.is_strenum_path(loc.path):
+			_reveal_strenum(loc.path)
+			var sview := _view_anywhere(loc.path)
+			if sview != null:
+				sview.set_caret_line(clampi(loc.line, 0, maxi(0, sview.get_line_count() - 1)))
+				sview.set_caret_column(0)
+			return
 		_focus_location(loc.path, loc.line)
 		return
 	var native := _engine.native_symbol_at(view.text, view.document.path, line, column)

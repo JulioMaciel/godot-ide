@@ -7,9 +7,8 @@ extends "res://tests/framework/test_case.gd"
 func test_options_order_and_contents() -> void:
 	var enum_members := {"Mood": PackedStringArray(["HAPPY", "SAD"])}
 	var classes := PackedStringArray(["Player", "Quality"])
-	var top := PackedStringArray(["Quality"])
-	var inner := PackedStringArray(["Enums.Rarity"])
-	var opts := ReturnTypeCatalog.options(enum_members, classes, top, inner)
+	var strenums := PackedStringArray(["Quality"])
+	var opts := ReturnTypeCatalog.options(enum_members, classes, strenums)
 
 	# void leads the list (coloured as a builtin type, like the editor).
 	assert_eq(opts[0]["label"], "void")
@@ -44,21 +43,17 @@ func test_options_order_and_contents() -> void:
 	assert_eq(quality["default"], "&\"\"")
 	assert_eq(quality["kind"], ReturnTypeCatalog.Kind.STRENUM)
 
-	# Inner (qualified) strenum likewise maps to StringName.
-	assert_eq(_find(opts, "Enums.Rarity")["type"], "StringName")
-	assert_eq(_find(opts, "Enums.Rarity")["kind"], ReturnTypeCatalog.Kind.STRENUM)
-
 
 func test_enum_without_members_defaults_to_zero() -> void:
 	var opts := ReturnTypeCatalog.options(
-		{"Empty": PackedStringArray()}, PackedStringArray(), PackedStringArray(), PackedStringArray())
+		{"Empty": PackedStringArray()}, PackedStringArray(), PackedStringArray())
 	assert_eq(_find(opts, "Empty")["default"], "0")
 
 
 func test_no_duplicate_labels() -> void:
-	# "Quality" appears in both classes and top-strenums; it should surface once (as a strenum).
+	# "Quality" appears in both classes and strenums; it should surface once (as a strenum).
 	var opts := ReturnTypeCatalog.options(
-		{}, PackedStringArray(["Quality"]), PackedStringArray(["Quality"]), PackedStringArray())
+		{}, PackedStringArray(["Quality"]), PackedStringArray(["Quality"]))
 	var count := 0
 	for opt in opts:
 		if opt["label"] == "Quality":
@@ -70,7 +65,7 @@ func test_no_duplicate_labels() -> void:
 func test_build_with_group_yields_submenu() -> void:
 	var layout: Array = ["void", ReturnTypeLayout.make_group("Vectors", ["Vector2", "Vector3"]), "@strenums"]
 	var tree := ReturnTypeCatalog.build(layout, {}, PackedStringArray(),
-		PackedStringArray(["Quality"]), PackedStringArray())
+		PackedStringArray(["Quality"]))
 	assert_eq(tree[0]["label"], "void")                       # leaf first
 	assert_eq(tree[1]["group"], "Vectors")                    # group entry
 	assert_eq(tree[1]["items"].size(), 2)
@@ -83,14 +78,14 @@ func test_build_with_group_yields_submenu() -> void:
 func test_build_drops_empty_group_and_placeholder() -> void:
 	# An empty group and a placeholder with no live items contribute nothing.
 	var layout: Array = ["void", ReturnTypeLayout.make_group("Empty", []), "@classes"]
-	var tree := ReturnTypeCatalog.build(layout, {}, PackedStringArray(), PackedStringArray(), PackedStringArray())
+	var tree := ReturnTypeCatalog.build(layout, {}, PackedStringArray(), PackedStringArray())
 	assert_eq(tree.size(), 1)
 	assert_eq(tree[0]["label"], "void")
 
 
 func test_build_honours_custom_order() -> void:
 	var tree := ReturnTypeCatalog.build(["bool", "int"], {}, PackedStringArray(),
-		PackedStringArray(), PackedStringArray())
+		PackedStringArray())
 	assert_eq(tree[0]["label"], "bool")
 	assert_eq(tree[1]["label"], "int")
 	assert_eq(tree.size(), 2)

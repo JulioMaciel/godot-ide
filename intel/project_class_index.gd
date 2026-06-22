@@ -6,35 +6,53 @@ extends RefCounted
 var _path_by_name: Dictionary[String, String] = {}
 var _name_by_path: Dictionary[String, String] = {}  # reverse of _path_by_name (O(1) path → class_name)
 var _base_by_name: Dictionary[String, String] = {}
-var _strenum: Dictionary[String, bool] = {}     # class names that are string-enum holders
-var _inner_strenum: Dictionary[String, bool] = {}  # qualified "Container.Inner" string-enum holders
+var _strenum: Dictionary[String, bool] = {}     # class names declared in the strenum/ folder
+var _strenum_dir: String = ""                   # <root>/strenum — a class_name here is a string-enum
 
 func build(root_dir: String) -> void:
 	_path_by_name.clear()
 	_name_by_path.clear()
 	_base_by_name.clear()
 	_strenum.clear()
-	_inner_strenum.clear()
+	_strenum_dir = root_dir.path_join("strenum") if not root_dir.is_empty() else ""
 	if not root_dir.is_empty() and DirAccess.dir_exists_absolute(root_dir):
 		_scan_dir(root_dir)
 
-## Class names that are generated string-enum holders (a subset of class_names()).
+## Class names that are string-enum holders — a `class_name` file under `strenum/` (subset of class_names()).
 func strenum_names() -> PackedStringArray:
 	var result := PackedStringArray()
 	for name_str in _strenum:
 		result.append(name_str)
 	return result
 
-## Qualified inner-class string-enum holders ("Container.Inner", e.g. "Enums.Quality").
-func inner_strenum_names() -> PackedStringArray:
+## The `.gd` files directly under the strenum folder (for the strenum panel). Listed on demand so it
+## always reflects the folder, including files added after the initial scan. Empty when no project/folder.
+func strenum_paths() -> PackedStringArray:
 	var result := PackedStringArray()
-	for name_str in _inner_strenum:
-		result.append(name_str)
+	if _strenum_dir.is_empty() or not DirAccess.dir_exists_absolute(_strenum_dir):
+		return result
+	var dir := DirAccess.open(_strenum_dir)
+	if dir == null:
+		return result
+	dir.list_dir_begin()
+	var entry := dir.get_next()
+	while entry != "":
+		if not dir.current_is_dir() and entry.get_extension() == "gd":
+			result.append(_strenum_dir.path_join(entry))
+		entry = dir.get_next()
+	dir.list_dir_end()
+	result.sort()
 	return result
 
-## True when "Container.Inner" is an inner-class string-enum holder.
-func is_inner_strenum(qualified: String) -> bool:
-	return _inner_strenum.has(qualified)
+## The project's strenum folder (`<root>/strenum`), or "" when no project is loaded.
+func strenum_dir() -> String:
+	return _strenum_dir
+
+## True when `path` lives in the project's strenum folder (so its `class_name` is a string-enum).
+func is_strenum_path(path: String) -> bool:
+	if _strenum_dir.is_empty():
+		return false
+	return path.get_base_dir() == _strenum_dir or path.begins_with(_strenum_dir + "/")
 
 func class_names() -> PackedStringArray:
 	var result := PackedStringArray()
@@ -70,27 +88,14 @@ func update_file(path: String, text: String) -> void:
 		_path_by_name.erase(name_str)
 		_base_by_name.erase(name_str)
 		_strenum.erase(name_str)
-		_clear_inner_strenum(name_str)
 	_name_by_path.erase(path)
 	var declared := DocumentScanner.declared_class_name(text)
 	if not declared.is_empty():
 		_path_by_name[declared] = path
 		_name_by_path[path] = declared
 		_base_by_name[declared] = DocumentScanner.extends_base(text)
-		if DocumentScanner.is_string_enum_holder(text):
+		if is_strenum_path(path):
 			_strenum[declared] = true
-		for inner in DocumentScanner.inner_strenum_classes(text):
-			_inner_strenum[declared + "." + inner] = true
-
-## Drops every qualified inner-class strenum entry under container `container`.
-func _clear_inner_strenum(container: String) -> void:
-	var prefix := container + "."
-	var stale: Array[String] = []
-	for key in _inner_strenum:
-		if key.begins_with(prefix):
-			stale.append(key)
-	for key in stale:
-		_inner_strenum.erase(key)
 
 func _scan_dir(dir_path: String) -> void:
 	var dir := DirAccess.open(dir_path)
@@ -120,7 +125,5 @@ func _scan_file(path: String) -> void:
 	_path_by_name[declared] = path
 	_name_by_path[path] = declared
 	_base_by_name[declared] = DocumentScanner.extends_base(text)
-	if DocumentScanner.is_string_enum_holder(text):
+	if is_strenum_path(path):
 		_strenum[declared] = true
-	for inner in DocumentScanner.inner_strenum_classes(text):
-		_inner_strenum[declared + "." + inner] = true

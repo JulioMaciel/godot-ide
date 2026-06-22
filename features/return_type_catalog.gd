@@ -10,19 +10,19 @@ class_name ReturnTypeCatalog
 enum Kind { BUILTIN, ENUM, CLASS, STRENUM }
 
 ## Builds the picker tree for `layout`. `enum_members` maps current-file enum name → its members (the
-## shape of DocumentScanner.enum_values); `top_strenums` are global strenum holders, `inner_strenums`
-## qualified inner ones. De-dup is whole-tree; empty groups / empty placeholder expansions are dropped.
+## shape of DocumentScanner.enum_values); `strenums` are the strenum holder class names (files under
+## strenum/). De-dup is whole-tree; empty groups / empty placeholder expansions are dropped.
 static func build(layout: Array, enum_members: Dictionary, project_classes: PackedStringArray,
-		top_strenums: PackedStringArray, inner_strenums: PackedStringArray) -> Array[Dictionary]:
+		strenums: PackedStringArray) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	var seen: Dictionary[String, bool] = {}
 	for entry: Variant in layout:
 		if entry is String:
-			out.append_array(_expand(entry, seen, enum_members, project_classes, top_strenums, inner_strenums))
+			out.append_array(_expand(entry, seen, enum_members, project_classes, strenums))
 		elif entry is Dictionary:
 			var items: Array[Dictionary] = []
 			for token: String in ReturnTypeLayout.group_items(entry):
-				items.append_array(_expand(token, seen, enum_members, project_classes, top_strenums, inner_strenums))
+				items.append_array(_expand(token, seen, enum_members, project_classes, strenums))
 			if not items.is_empty():
 				out.append({group = ReturnTypeLayout.group_name(entry), items = items})
 	return out
@@ -30,13 +30,12 @@ static func build(layout: Array, enum_members: Dictionary, project_classes: Pack
 ## Backwards-compatible flat list (the default layout) — kept for callers/tests that don't supply a
 ## custom layout.
 static func options(enum_members: Dictionary, project_classes: PackedStringArray,
-		top_strenums: PackedStringArray, inner_strenums: PackedStringArray) -> Array[Dictionary]:
-	return build(ReturnTypeLayout.default_layout(), enum_members, project_classes, top_strenums, inner_strenums)
+		strenums: PackedStringArray) -> Array[Dictionary]:
+	return build(ReturnTypeLayout.default_layout(), enum_members, project_classes, strenums)
 
 ## The leaf option(s) a single layout token contributes (a placeholder fans out; a static type is one).
 static func _expand(token: String, seen: Dictionary, enum_members: Dictionary,
-		project_classes: PackedStringArray, top_strenums: PackedStringArray,
-		inner_strenums: PackedStringArray) -> Array[Dictionary]:
+		project_classes: PackedStringArray, strenums: PackedStringArray) -> Array[Dictionary]:
 	var out: Array[Dictionary] = []
 	match token:
 		ReturnTypeLayout.PH_ENUMS:
@@ -45,12 +44,10 @@ static func _expand(token: String, seen: Dictionary, enum_members: Dictionary,
 				_push(out, seen, enum_name, enum_name, _enum_default(enum_name, members), Kind.ENUM)
 		ReturnTypeLayout.PH_CLASSES:
 			for cls in project_classes:
-				if not (cls in top_strenums):  # strenum holders belong under @strenums
+				if not (cls in strenums):  # strenum holders belong under @strenums
 					_push(out, seen, cls, cls, "null", Kind.CLASS)
 		ReturnTypeLayout.PH_STRENUMS:
-			for strenum in top_strenums:
-				_push(out, seen, strenum, "StringName", ReturnDefaults.value_for("StringName"), Kind.STRENUM)
-			for strenum in inner_strenums:
+			for strenum in strenums:
 				_push(out, seen, strenum, "StringName", ReturnDefaults.value_for("StringName"), Kind.STRENUM)
 		_:
 			if token == "void" or token in GdScriptLexicon.BUILTIN_TYPES:

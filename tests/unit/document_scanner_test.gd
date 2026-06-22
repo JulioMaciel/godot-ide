@@ -37,39 +37,13 @@ func test_member_at_line() -> void:
 	assert_eq(DocumentScanner.member_at_line("\tx += 1"), "")
 
 
-func test_is_string_enum_holder() -> void:
-	var holder := "class_name Direction\nconst north: StringName = &\"direction_north\"\nconst all: Array[StringName] = [north]"
-	assert_true(DocumentScanner.is_string_enum_holder(holder))
-	assert_false(DocumentScanner.is_string_enum_holder("class_name Plain\nvar x := 1"))
-
-
-func test_inner_classes_and_strenum_detection() -> void:
-	var text := "class_name Enums\n\nclass Quality:\n\tconst Rare: StringName = &\"quality_rare\"\n\tconst Epic: StringName = &\"quality_epic\"\n\nclass Helper:\n\tvar x := 1"
-	assert_has_all(DocumentScanner.inner_classes(text), ["Quality", "Helper"])
-	assert_eq(DocumentScanner.inner_strenum_classes(text), ["Quality"])  # Helper has no StringName const
-
-
-func test_inner_class_members() -> void:
-	var text := "class_name Enums\n\nclass Quality:\n\tconst Rare: StringName = &\"quality_rare\"\n\tconst Epic: StringName = &\"quality_epic\""
-	var names := PackedStringArray()
-	for item in DocumentScanner.inner_class_members(text, "Quality"):
-		names.append(item.text)
-	assert_eq(names, ["Rare", "Epic"])
-
-
 func test_top_level_symbols_excludes_inner_members() -> void:
-	var text := "class_name Enums\n\nclass Quality:\n\tconst Rare: StringName = &\"quality_rare\"\nvar top_field := 1"
+	var text := "class_name Foo\n\nclass Inner:\n\tconst Rare: StringName = &\"foo_rare\"\nvar top_field := 1"
 	var names := PackedStringArray()
 	for item in DocumentScanner.top_level_symbols(text):
 		names.append(item.text)
-	assert_has_all(names, ["Quality", "top_field"])
-	assert_false("Rare" in names)  # inner member, reached via Enums.Quality.Rare — not a direct member
-
-
-func test_inner_const_all_not_top_level_holder() -> void:
-	# An indented inner-class `const all` must NOT mark the container as a top-level string-enum holder.
-	var text := "class_name Enums\n\nclass Quality:\n\tconst Rare: StringName = &\"quality_rare\"\n\tconst all: Array[StringName] = [Rare]"
-	assert_false(DocumentScanner.is_string_enum_holder(text))
+	assert_has_all(names, ["Inner", "top_field"])
+	assert_false("Rare" in names)  # indented inner-class member — not a direct member of Foo
 
 
 func test_func_params_parses_names_and_types() -> void:
@@ -101,20 +75,12 @@ func test_func_return_type() -> void:
 
 
 func test_strenum_hint_reads_doccomment() -> void:
-	var text := "## @strenum mode: Enums.Quality\nfunc apply(mode: StringName) -> void:\n\tpass"
-	assert_eq(DocumentScanner.strenum_hint(text, "apply", "mode"), "Enums.Quality")
+	var text := "## @strenum mode: Quality\nfunc apply(mode: StringName) -> void:\n\tpass"
+	assert_eq(DocumentScanner.strenum_hint(text, "apply", "mode"), "Quality")
 	assert_eq(DocumentScanner.strenum_hint(text, "apply", "other"), "")  # param not hinted
 
 
 func test_strenum_hint_return_form() -> void:
 	# `## @strenum -> Enum` binds the return value (param name "->").
-	var text := "## @strenum -> Enums.Quality\nfunc pick() -> StringName:\n\treturn Enums.Quality.Rare"
-	assert_eq(DocumentScanner.strenum_hint(text, "pick", "->"), "Enums.Quality")
-
-
-func test_inner_member_line_scoped_to_inner_class() -> void:
-	# Both inner classes declare `Rare`; each must resolve to its own line.
-	var text := "class_name Enums\n\nclass Quality:\n\tconst Rare: StringName = &\"quality_rare\"\n\nclass Speed:\n\tconst Rare: StringName = &\"speed_rare\""
-	assert_eq(DocumentScanner.inner_member_line(text, "Quality", "Rare"), 3)
-	assert_eq(DocumentScanner.inner_member_line(text, "Speed", "Rare"), 6)
-	assert_eq(DocumentScanner.inner_member_line(text, "Quality", "Nope"), -1)
+	var text := "## @strenum -> Quality\nfunc pick() -> StringName:\n\treturn Quality.Rare"
+	assert_eq(DocumentScanner.strenum_hint(text, "pick", "->"), "Quality")

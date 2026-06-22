@@ -14,14 +14,8 @@ static var _re_enum := RegEx.create_from_string("^\\s*enum\\s+([A-Za-z_]\\w*)")
 static var _re_signal := RegEx.create_from_string("^\\s*signal\\s+([A-Za-z_]\\w*)")
 static var _re_enum_block := RegEx.create_from_string("(?s)enum\\s+([A-Za-z_]\\w*)\\s*\\{([^}]*)\\}")
 static var _re_leading_ident := RegEx.create_from_string("^[A-Za-z_]\\w*")
-# The signature line StringEnumExpander emits, used to recognise a generated (top-level) string-enum
-# holder. Anchored at column 0 so an indented inner-class `const all` (the Enums.Quality form) is not
-# mistaken for a top-level holder.
-static var _re_strenum_holder := RegEx.create_from_string("(?m)^const\\s+all\\s*:\\s*Array\\[StringName\\]\\s*=")
-# An inner class declaration (`class Quality:`); its members live in the indented block below.
+# An inner class declaration (`class Quality:`); used by symbol listing + duplicate-member detection.
 static var _re_inner_class := RegEx.create_from_string("^\\s*class\\s+([A-Za-z_]\\w*)\\s*:")
-# A `const X: StringName` line — marks an inner class as a string-enum (the Enums.Quality.Rare form).
-static var _re_strenum_const := RegEx.create_from_string("^\\s*const\\s+[A-Za-z_]\\w*\\s*:\\s*StringName\\b")
 # A single parameter `name: Type` / `name := default` / `name` — captures the name and (optional) type.
 static var _re_param := RegEx.create_from_string("^([A-Za-z_]\\w*)\\s*(?::\\s*([A-Za-z_][\\w.]*))?")
 # A `## @strenum param: Enums.Quality` binding hint (param "->" denotes the return value).
@@ -33,11 +27,6 @@ static func extends_base(text: String) -> String:
 		if m != null:
 			return m.get_string(1)
 	return ""
-
-## True when the document is a generated string-enum holder (a `class_name` with the
-## `const all: Array[StringName] = …` line StringEnumExpander produces).
-static func is_string_enum_holder(text: String) -> bool:
-	return not declared_class_name(text).is_empty() and _re_strenum_holder.search(text) != null
 
 static func declared_class_name(text: String) -> String:
 	for line in text.split("\n"):
@@ -89,72 +78,6 @@ static func _line_symbol(line: String) -> CompletionItem:
 	if sm != null:
 		return CompletionItem.new(sm.get_string(1), CompletionItem.Kind.SIGNAL, "", "", CompletionItem.LOC_LOCAL)
 	return null
-
-## Names of inner classes (`class Foo:`) declared in the document.
-static func inner_classes(text: String) -> PackedStringArray:
-	var result := PackedStringArray()
-	for line in text.split("\n"):
-		var m := _re_inner_class.search(line)
-		if m != null:
-			result.append(m.get_string(1))
-	return result
-
-## Inner classes that are string-enum holders (declare at least one `const X: StringName`).
-static func inner_strenum_classes(text: String) -> PackedStringArray:
-	var result := PackedStringArray()
-	for name_str in inner_classes(text):
-		if _re_strenum_const.search(inner_class_body(text, name_str)) != null:
-			result.append(name_str)
-	return result
-
-## The indented body of inner class `name` (lines below `class name:` indented past it), or "".
-static func inner_class_body(text: String, name: String) -> String:
-	var header := RegEx.create_from_string("^(\\s*)class\\s+" + name + "\\s*:")
-	var class_indent := -1
-	var body := PackedStringArray()
-	for line in text.split("\n"):
-		if class_indent == -1:
-			var hm := header.search(line)
-			if hm != null:
-				class_indent = hm.get_string(1).length()
-			continue
-		if line.strip_edges().is_empty() or _indent_len(line) > class_indent:
-			body.append(line)
-		else:
-			break
-	return "\n".join(body)
-
-## Members declared inside inner class `name` (its consts/vars/funcs/…), or [].
-static func inner_class_members(text: String, name: String) -> Array[CompletionItem]:
-	return local_symbols(inner_class_body(text, name))
-
-## Absolute line index of `member`'s declaration inside inner class `inner_name`, or -1. Scoped to
-## the inner class body, so a member name reused in another inner class resolves to the right one.
-static func inner_member_line(text: String, inner_name: String, member: String) -> int:
-	var header := RegEx.create_from_string("^(\\s*)class\\s+" + inner_name + "\\s*:")
-	var decl := RegEx.create_from_string("^\\s*(?:@\\w+(?:\\([^)]*\\))?\\s+)*(?:static\\s+)?(?:var|const|func|signal|enum)\\s+" + member + "\\b")
-	var class_indent := -1
-	var lines := text.split("\n")
-	for i in lines.size():
-		var line: String = lines[i]
-		if class_indent == -1:
-			var hm := header.search(line)
-			if hm != null:
-				class_indent = hm.get_string(1).length()
-			continue
-		if line.strip_edges().is_empty():
-			continue
-		if _indent_len(line) <= class_indent:
-			break  # left the inner class body
-		if decl.search(line) != null:
-			return i
-	return -1
-
-static func _indent_len(line: String) -> int:
-	var n := 0
-	while n < line.length() and (line[n] == "\t" or line[n] == " "):
-		n += 1
-	return n
 
 ## The member name declared on a single line (func/var/const/enum/signal), or "" if the line
 ## declares no member. Used by collision detection to map a member to its exact line.
