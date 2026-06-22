@@ -42,6 +42,10 @@ var _link_overlay: CtrlLinkOverlay
 var _link_provider := Callable()
 # Enum-key provider for intelligent Dictionary entry: (full_text, key_type) -> PackedStringArray.
 var _enum_key_provider := Callable()
+# Force-completion trigger check (set by the shell): (InputEventKey) -> bool. Lets the rebindable
+# TRIGGER_COMPLETION shortcut decide the key, while the popup-prefix trick stays view-local. When
+# unset (e.g. a view-only test), falls back to the default Ctrl+Space.
+var _completion_trigger_check := Callable()
 var _link_query := Vector3i(-1, -1, -1)
 var _link_active := false
 var _default_cursor := Control.CURSOR_ARROW
@@ -127,6 +131,19 @@ func set_link_provider(provider: Callable) -> void:
 ## isn't one). Decoupled like the other providers — the view holds no engine reference.
 func set_enum_key_provider(provider: Callable) -> void:
 	_enum_key_provider = provider
+
+## Supplies the force-completion trigger check: `cb(key: InputEventKey) -> bool` (true when the key
+## event matches the rebindable TRIGGER_COMPLETION shortcut). Decoupled like the other providers —
+## the view holds no ShortcutRegistry reference.
+func set_completion_trigger_check(check: Callable) -> void:
+	_completion_trigger_check = check
+
+## True when this key event should force a completion popup — the rebindable binding when the shell
+## injected one, else the default Ctrl+Space (so a view-only test works without a registry).
+func _triggers_completion(key: InputEventKey) -> bool:
+	if _completion_trigger_check.is_valid():
+		return _completion_trigger_check.call(key)
+	return key.ctrl_pressed and key.keycode == KEY_SPACE
 
 func _configure(highlighter: CodeHighlighter, tab_size: int) -> void:
 	syntax_highlighter = highlighter
@@ -225,8 +242,8 @@ func _gui_input(event: InputEvent) -> void:
 		# insertion) — widen it to a StringName literal first if the slot calls for one, so
 		# the native close/skip-over that follows operates on the already-widened line.
 		_maybe_widen_stringname_close()
-	if key.ctrl_pressed and key.keycode == KEY_SPACE:
-		DebugLog.line("[ctrl-space] force completion")
+	if _triggers_completion(key):
+		DebugLog.line("[trigger] force completion")
 		_force_completion()
 		accept_event()
 	elif key.unicode == 46 and get_code_completion_selected_index() >= 0:

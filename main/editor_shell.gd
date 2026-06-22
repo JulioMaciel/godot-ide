@@ -623,8 +623,14 @@ func _create_view(doc: EditorDocument, group: EditorGroup) -> CodeEditorView:
 	view.set_type_hint_provider(_engine.inferred_decl_type)
 	view.set_link_provider(_link_target_at.bind(view))
 	view.set_enum_key_provider(_engine.enum_key_names)
+	view.set_completion_trigger_check(_is_completion_trigger)
 	view.go_to_definition_requested.connect(_go_to_definition_at.bind(view))
 	return view
+
+## True when a key event matches the (rebindable) force-completion shortcut. Injected into every
+## view so the trigger key follows the registry while the popup-prefix trick stays view-local.
+func _is_completion_trigger(key: InputEventKey) -> bool:
+	return _shortcuts.match_action(key) == ShortcutActions.TRIGGER_COMPLETION
 
 ## Hover provider: the BBCode card for the symbol under (line, column) in `view` — an engine
 ## type/member signature (SymbolCard), or, for a local var/const/parameter, its resolved type

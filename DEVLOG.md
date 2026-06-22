@@ -17,6 +17,31 @@ when in doubt, `CLAUDE.md` reflects the current standing decision.
 
 ---
 
+## 2026-06-22 — Features-panel coverage audit + Ctrl+Space made rebindable
+
+Audited the IDE Features panel (`DocsCatalog`, Alt+Home) and the shortcut registry against the
+shipped feature set; closed two kinds of gaps.
+
+- **Docs catalog backfill (16 entries).** Shipped features that had no sample in the overlay:
+  enum-keyed Dictionary entry, string-enum arguments, signature help, inlay type hints (AUTOCOMPLETE);
+  Ctrl-click go-to-def, hover type card (locals), navigate back/forward (NAVIGATION); shadowed engine
+  names (DIAGNOSTICS); return-type picker, enum⇄strenum convert (TYPING); reopen closed tab, toggle
+  comment, split editor groups, file explorer, doc-comment preview, syntax colours (EDITOR). Guarded by
+  `docs_catalog_test.test_previously_missing_features_are_documented`.
+- **Force-completion is now a rebindable shortcut.** `ShortcutActions.TRIGGER_COMPLETION` existed as a
+  dead constant — Ctrl+Space was hardcoded in `CodeEditorView._gui_input`. Added it to
+  `ShortcutDefaults` (binding `Ctrl+Space`, ordered after Open Folder, label "Trigger Completion") so it
+  shows in the settings shortcut list. The trigger stays **view-local** (the popup-prefix trick needs
+  `_gui_input`, which runs before the shell's `_shortcut_input`): the view exposes
+  `set_completion_trigger_check(cb)` and the shell injects `_is_completion_trigger` (a registry match),
+  mirroring the existing provider-injection pattern. With no provider (view-only tests) it falls back to
+  the hardcoded Ctrl+Space. Covered by `shortcut_defaults_test` (binding/label + an every-action
+  has-binding-and-label invariant).
+
+Pipeline: parse-clean · 598 tests pass · EXE rebuilt.
+
+---
+
 ## 2026-06-22 — completion/sugar batch: override-method, postfix, await-signal, typed `ret`
 
 Four enhancements found by evaluating the existing sugar/recommendation surface (a fifth — call-site

@@ -30,6 +30,18 @@ static func entries() -> Array[DocEntry]:
 	e.append(DocEntry.new(AUTOCOMPLETE, "Await a signal",
 		"After 'await', completion is constrained to signals: 'await receiver.' lists that object's signals; a bare 'await ' offers this script's own/inherited signals plus the create_timer timeout.",
 		"await    →   pressed · timeout · get_tree().create_timer(0.0).timeout"))
+	e.append(DocEntry.new(AUTOCOMPLETE, "Enum-keyed Dictionary entry",
+		"On Enter inside a Dictionary typed with an enum key, the next 'Enum.' key is scaffolded and its members popped up, with a ' : ' value separator added. Right-click → 'Fill all enum keys' lays down an entry for every value.",
+		"var loot: Dictionary[Quality, int] = {\n    Quality.   # Common, Rare, …  →  Quality.Common : "))
+	e.append(DocEntry.new(AUTOCOMPLETE, "String-enum arguments",
+		"A parameter bound to a string-enum (by name, or a '## @strenum' hint) drives call-site completion of that enum's members; passing the wrong enum (or a non-member) is flagged.",
+		"set_quality(   →   Enums.Quality.Common · Rare · …"))
+	e.append(DocEntry.new(AUTOCOMPLETE, "Signature help",
+		"While the caret is inside a call to a GDScript function, a floating hint shows the parameter list and highlights the current argument.",
+		"move(  →  move(target: Vector2, speed: float)"))
+	e.append(DocEntry.new(AUTOCOMPLETE, "Inlay type hints",
+		"An inferred declaration ('var x :=' / 'const') shows its resolved type faintly at the end of the line, without changing the text.",
+		"var hp := 100        100  : int\nvar pos := Vector2()  Vector2()  : Vector2"))
 
 	e.append(DocEntry.new(MATCH, "Case suggestions",
 		"Inside 'match <subject>:' where the subject is an enum, every enum entry is offered (fully qualified) as a case.",
@@ -57,6 +69,9 @@ static func entries() -> Array[DocEntry]:
 	e.append(DocEntry.new(DIAGNOSTICS, "Problems panel",
 		"Toggle the docked problems list with Ctrl+Shift+M; double-click a row to jump to it.",
 		"Ctrl+Shift+M"))
+	e.append(DocEntry.new(DIAGNOSTICS, "Shadowed engine names",
+		"A var/const/parameter/for-var whose name collides with a base-class member or a global identifier is raised to a red error (Godot only warns). Toggle in settings.",
+		"var scale := 2   # 'scale' shadows Node2D.scale → error"))
 	e.append(DocEntry.new(DIAGNOSTICS, "Scan whole project",
 		"Ctrl+Shift+B lints every project script and compiles each for errors, filling the Problems panel.",
 		"Ctrl+Shift+B"))
@@ -67,9 +82,15 @@ static func entries() -> Array[DocEntry]:
 	e.append(DocEntry.new(NAVIGATION, "Engine class docs",
 		"F12 on a Godot type/member with no project source opens a read-only rich-text documentation tab — full prose from the bundled Godot reference. Works for engine classes, builtin types (String, Vector2…) and globals (print, sin).",
 		"F12 on  String  →  documentation tab"))
+	e.append(DocEntry.new(NAVIGATION, "Ctrl-click go to definition",
+		"Hold Ctrl and the identifier under the cursor underlines if it has a target; clicking it jumps there — the mouse equivalent of F12.",
+		"Ctrl+hover  velocity  →  underline   ·   Ctrl+click → declaration"))
 	e.append(DocEntry.new(NAVIGATION, "Hover documentation",
 		"Hovering an engine symbol shows a floating card: its kind, declaring class, full signature and the documentation prose (offline).",
 		"hover  s.capitalize  →  method · Changes the appearance…"))
+	e.append(DocEntry.new(NAVIGATION, "Hover type card",
+		"Hovering a local var/const/parameter — or a project member — shows its resolved type, plus any '##' doc-comment prose above its declaration.",
+		"hover  velocity  →  Vector2   ·   hover  myPawn.health  →  int"))
 	e.append(DocEntry.new(NAVIGATION, "Find / replace",
 		"Ctrl+F opens find & replace in the active tab (match-case and whole-word toggles).",
 		"Ctrl+F"))
@@ -79,6 +100,9 @@ static func entries() -> Array[DocEntry]:
 	e.append(DocEntry.new(NAVIGATION, "Rename symbol",
 		"F2 renames a class_name across the whole project, or any other symbol within the current file.",
 		"F2"))
+	e.append(DocEntry.new(NAVIGATION, "Navigate back / forward",
+		"After a jump (go-to-definition, a search result…) Alt+Left returns to where you were; Alt+Right replays the jump. Both rebindable in settings.",
+		"Alt+Left  /  Alt+Right"))
 
 	e.append(DocEntry.new(TRAITS, "Import a trait",
 		"Type '#t' on a new line to pick a trait; it expands into a read-only mirror of the trait's code.",
@@ -102,6 +126,9 @@ static func entries() -> Array[DocEntry]:
 	e.append(DocEntry.new(TYPING, "One-line returning func",
 		"Typing '=>' at the end of a signature turns it into a one-line 'return'.",
 		"func square(x) =>   →   func square(x): return "))
+	e.append(DocEntry.new(TYPING, "Return-type picker",
+		"Right-click a function's '-> Type' token for a types-only menu (void, builtins, file enums, project classes, string-enums); picking one swaps the type and seeds a 'return <default>' when the body has none. The list is customizable in settings.",
+		"func score() -> void:   →  (pick int)  →  func score() -> int:\n                                            return 0"))
 	e.append(DocEntry.new(TYPING, "Auto type-by-value",
 		"On leaving the line, an untyped/inferred var is rewritten to an explicit type from its value.",
 		"var v := Vector2(1, 2)   →   var v: Vector2 = Vector2(1, 2)"))
@@ -111,6 +138,9 @@ static func entries() -> Array[DocEntry]:
 	e.append(DocEntry.new(TYPING, "String enums",
 		"'strenum Name: a, b, c' expands to a class_name holding prefixed StringName consts.",
 		"strenum Direction: north, south\n→ const north: StringName = &\"direction_north\""))
+	e.append(DocEntry.new(TYPING, "Enum ⇄ string-enum convert",
+		"Right-click an 'enum Name { … }' to rewrite it as a 'strenum', or a 'strenum' line back to a real 'enum'.",
+		"enum Direction { NORTH, SOUTH }   ⇄   strenum Direction: north, south"))
 	e.append(DocEntry.new(TYPING, "StringName const value",
 		"A value-less 'const NAME : StringName' is filled in on a second space, with a literal prefixed by the file's class_name.",
 		"# inside class_name Pawn\nconst edible : StringName  →  const edible : StringName = &\"pawn_edible\""))
@@ -133,6 +163,24 @@ static func entries() -> Array[DocEntry]:
 	e.append(DocEntry.new(EDITOR, "Preview tabs",
 		"Single-click a file opens it in one reusable preview tab; double / middle-click opens a permanent tab.",
 		"click = preview   ·   double-click = keep"))
+	e.append(DocEntry.new(EDITOR, "Reopen closed tab",
+		"Ctrl+Shift+T reopens the most recently closed tab (repeat to walk further back).",
+		"Ctrl+Shift+T"))
+	e.append(DocEntry.new(EDITOR, "Toggle comment",
+		"Ctrl+/ comments or uncomments the selection (or current line). A double-tap of Ctrl does the same; a gutter affordance appears on the focused line.",
+		"Ctrl+/   ·   Ctrl Ctrl"))
+	e.append(DocEntry.new(EDITOR, "Split editor groups",
+		"Drag a tab onto the centre of another panel to move it there, or onto an edge to split that panel — work in side-by-side or stacked groups. The split layout is restored next session.",
+		"drag tab → left/right edge = split  ·  centre = move"))
+	e.append(DocEntry.new(EDITOR, "File explorer",
+		"The project tree opens files and offers right-click new / rename / delete; a file's class_name colour tints its row and tab.",
+		"right-click a file → New · Rename · Delete"))
+	e.append(DocEntry.new(EDITOR, "Doc-comment preview",
+		"'##' doc comments render as rich text inline (links, code, lists) when they aren't the line you're editing.",
+		"## Returns the [b]clamped[/b] value.   →   styled inline"))
+	e.append(DocEntry.new(EDITOR, "Syntax colours",
+		"Settings lets you recolour each syntax token (keywords, types, strings…); changes apply live and persist.",
+		"Settings → syntax colours"))
 	e.append(DocEntry.new(EDITOR, "Settings & shortcuts",
 		"Ctrl+, opens settings: toggle features, set font/tab size, and rebind any of these shortcuts.",
 		"Ctrl+,"))

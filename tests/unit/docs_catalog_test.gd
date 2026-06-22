@@ -26,3 +26,13 @@ func test_every_entry_is_well_formed() -> void:
 func test_new_features_are_documented() -> void:
 	assert_has_all(_titles(), ["Override engine methods", "Await a signal", "Postfix templates",
 		"Typed return value"])
+
+
+func test_previously_missing_features_are_documented() -> void:
+	# Features that shipped but had no catalog entry until the coverage audit.
+	assert_has_all(_titles(), [
+		"Enum-keyed Dictionary entry", "String-enum arguments", "Signature help", "Inlay type hints",
+		"Ctrl-click go to definition", "Hover type card", "Navigate back / forward",
+		"Shadowed engine names", "Return-type picker", "Enum ⇄ string-enum convert",
+		"Reopen closed tab", "Toggle comment", "Split editor groups", "File explorer",
+		"Doc-comment preview", "Syntax colours"])

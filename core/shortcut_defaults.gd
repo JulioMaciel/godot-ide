@@ -11,6 +11,7 @@ static func bindings() -> Dictionary[StringName, int]:
 	defaults[ShortcutActions.REOPEN_CLOSED_TAB] = KEY_T | KEY_MASK_CTRL | KEY_MASK_SHIFT
 	defaults[ShortcutActions.OPEN_FILE] = KEY_O | KEY_MASK_CTRL
 	defaults[ShortcutActions.OPEN_FOLDER] = KEY_O | KEY_MASK_CTRL | KEY_MASK_SHIFT
+	defaults[ShortcutActions.TRIGGER_COMPLETION] = KEY_SPACE | KEY_MASK_CTRL
 	defaults[ShortcutActions.OPEN_SETTINGS] = KEY_COMMA | KEY_MASK_CTRL
 	defaults[ShortcutActions.FIND] = KEY_F | KEY_MASK_CTRL
 	defaults[ShortcutActions.GO_TO_DEFINITION] = KEY_F12
@@ -35,6 +36,7 @@ static func ordered_actions() -> Array[StringName]:
 		ShortcutActions.REOPEN_CLOSED_TAB,
 		ShortcutActions.OPEN_FILE,
 		ShortcutActions.OPEN_FOLDER,
+		ShortcutActions.TRIGGER_COMPLETION,
 		ShortcutActions.OPEN_SETTINGS,
 		ShortcutActions.FIND,
 		ShortcutActions.GO_TO_DEFINITION,
@@ -63,6 +65,8 @@ static func label_of(action: StringName) -> String:
 			return "Open File"
 		ShortcutActions.OPEN_FOLDER:
 			return "Open Folder"
+		ShortcutActions.TRIGGER_COMPLETION:
+			return "Trigger Completion"
 		ShortcutActions.OPEN_SETTINGS:
 			return "Open Settings"
 		ShortcutActions.FIND:
