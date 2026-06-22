@@ -36,6 +36,11 @@ func test_no_resolver_leaves_tabs_iconless() -> void:
 
 # --- Emoji icon + per-file label mode (Settings-backed; node_test_case isolates the config) ---
 
+func test_tab_font_is_enlarged() -> void:
+	# Tab titles render larger than the editor body so the emoji icon (part of the title) reads clearly.
+	assert_eq(_strip.get_theme_font_size(&"font_size"), TabStrip.TAB_FONT_SIZE)
+
+
 func test_tab_title_is_name_only_by_default() -> void:
 	_strip.add_document(EditorDocument.new("res://player_controller.gd", ""))
 	assert_eq(_strip.get_tab_title(0), "player_controller")  # no icon -> BOTH shows just the name

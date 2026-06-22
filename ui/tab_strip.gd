@@ -24,8 +24,12 @@ const DRAG_TAB_KEY := &"tab_path"
 ## Reorder drag payload key (a reorderable strip drags a tab's source index for an in-strip move).
 const DRAG_REORDER_KEY := &"tab_reorder_from"
 const _SWATCH_SIZE := 10
+## Tab titles render larger than the editor body so the emoji icon (part of the title text) reads
+## clearly — a fixed bump above the editor default (15), enlarging the whole label (emoji + name).
+const TAB_FONT_SIZE := 20
 
 func _ready() -> void:
+	add_theme_font_size_override(&"font_size", TAB_FONT_SIZE)
 	tab_close_display_policy = TabBar.CLOSE_BUTTON_SHOW_NEVER  # middle-click closes (see _gui_input)
 	tab_alignment = TabBar.ALIGNMENT_LEFT
 	# Custom drag (a tab → another editor group / a split edge, OR an in-strip reorder) replaces native

@@ -68,6 +68,18 @@ temp config), `tab_label_formatter_test` (every mode × icon/no-icon, markers, i
 plus extensions to `tab_strip_test` (`refresh_title` icon + ICON_SHORT) and `project_file_tree_test`
 (icon prefix + `relabel`). Full suite green (653 passed); parse check clean; EXE rebuilt (108.5 MB).
 
+**Follow-up — bigger icons + a richer picker.** The picker (`IconPickerDialog`) was reworked into a
+larger, scrollable, **categorized** emoji grid (~149 curated single-glyph emoji across 8 labelled
+sections) with big 46×46 buttons at font size 24, inside a `ScrollContainer` (clamped explicit window
+size like `ColorPickerDialog`, `wrap_controls = false`), keeping the type/paste field (also enlarged).
+`icon_picker_dialog_test` guards the `CATEGORIES` data (well-formed, >100 unique, no dups). For the tab
+side: since the emoji is part of the title **text** (a `TabBar` can't size one text span apart from the
+rest), the user chose to enlarge the whole tab label — `TabStrip` now applies a fixed
+`add_theme_font_size_override(&"font_size", TAB_FONT_SIZE=20)` (vs the editor default 15), so emoji +
+name both render larger; `tab_strip_test` asserts it. (Rejected: emoji-only-bigger via a rendered icon
+texture in the tab's icon slot — it needs offscreen/async rasterization and would displace the
+class-colour swatch; the simple font bump was the chosen, reliable path.)
+
 ---
 
 ## 2026-06-22 — Strenum rework: folder-based standalone files + dedicated tabs panel
