@@ -17,6 +17,37 @@ when in doubt, `CLAUDE.md` reflects the current standing decision.
 
 ---
 
+## 2026-06-22 — Duplicate-member diagnostic (same-class name collision → error)
+
+Added an in-process lint that flags two members declared with the **same name in the same class
+scope** — the headline case being a `var foo` and a `func foo()` on one class — which the GDScript
+compiler rejects as a duplicate declaration. Surfaced as an ERROR on the *later* declaration, naming
+the kind and line of the first (`"Member 'foo' is already declared in this class (as a variable on
+line 1)."`).
+
+- **`features/member_collision.gd`** (`MemberCollision`, pure, no state). Indent-based scope walk:
+  a stack of `_Scope` (inner helper class) where the root is the file's main class (column-0 members)
+  and every inner `class X:` body pushes its own scope. Only *direct* members count — a line is a
+  member only when its indent equals its class's body indent, so a `var` that is really a local inside
+  a `func` body (deeper indent) never collides with a real member (no false positives on function
+  locals). `_settle()` pops scopes on dedent and resolves a freshly-opened class's body indent from
+  its first member line. Lines are masked via `GdCodeMask.code_only` so a name in a comment/string
+  never trips.
+- **`DocumentScanner.member_decl_at_line(line) -> {kind, name}`** — new sibling to `member_at_line`,
+  reusing the existing module-level decl regexes (`_re_inner_class`/`_re_func`/`_re_var`/`_re_const`/
+  `_re_enum`/`_re_signal`); also recognises an inner `class` header and reports the declaration *kind*.
+  `member_at_line` is untouched (trait collision keeps its prior behaviour).
+- **Wiring** mirrors the shadow-lint source exactly: a `_duplicate` source dict in
+  `DiagnosticsController` (run in `_run_pending_lint` + `lint_now`, gated by `_duplicate_enabled()`),
+  `clear_duplicate()`, merge/totals/clear-file inclusion; a live toggle in `editor_shell._on_setting`;
+  Settings key `editor/duplicate_members` (default on) + a "Duplicate class members (error)" toggle in
+  the Settings panel's Diagnostics section.
+- **Tests:** `tests/unit/member_collision_test.gd` (8 cases: var/func collision, later-only flagging,
+  distinct-names clean, signal/enum collision, func-body local not a member, inner-class own scope,
+  inner-class name vs outer member, comment/string ignored). Full suite 606 green; EXE rebuilt.
+
+---
+
 ## 2026-06-22 — Features-panel coverage audit + Ctrl+Space made rebindable
 
 Audited the IDE Features panel (`DocsCatalog`, Alt+Home) and the shortcut registry against the

@@ -42,6 +42,7 @@ const DIAGNOSTICS_ENABLED := &"diagnostics"
 const DIAGNOSTICS_EXE := &"diagnostics_exe"  # Godot binary for --check-only ("" -> this app's exe)
 const LINT_WARNINGS := &"lint_warnings"      # in-process style-rule warnings (the "yellow")
 const SHADOW_ERRORS := &"shadow_errors"      # shadowing Godot base-member/global names -> error
+const DUPLICATE_MEMBERS := &"duplicate_members"  # two same-class members sharing a name -> error
 
 # LSP keys
 const LSP_HOST := &"host"

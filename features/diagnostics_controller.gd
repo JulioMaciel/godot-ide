@@ -19,6 +19,7 @@ var _compiler: Dictionary[String, Array] = {}   # file -> Array[Diagnostic] (err
 var _lint: Dictionary[String, Array] = {}        # file -> Array[Diagnostic] (warnings)
 var _trait: Dictionary[String, Array] = {}       # file -> Array[Diagnostic] (trait collisions)
 var _shadow: Dictionary[String, Array] = {}      # file -> Array[Diagnostic] (shadowed-name errors)
+var _duplicate: Dictionary[String, Array] = {}   # file -> Array[Diagnostic] (duplicate-member errors)
 var _strenum: Dictionary[String, Array] = {}     # file -> Array[Diagnostic] (strenum-arg warnings)
 
 var _lint_timer: Timer
@@ -53,7 +54,7 @@ func _on_checked(file_path: String, diagnostics: Array[Diagnostic]) -> void:
 ## Schedules the as-you-type analysis (style lint + trait collisions) of `text` for `abs_path`,
 ## coalesced on a short debounce. Each sub-pass is gated independently in `_run_pending_lint`.
 func request_lint(abs_path: String, text: String) -> void:
-	if not (_lint_enabled() or _traits_enabled() or _shadow_enabled()):
+	if not (_lint_enabled() or _traits_enabled() or _shadow_enabled() or _duplicate_enabled()):
 		return
 	_pending_lint_path = abs_path
 	_pending_lint_text = text
@@ -69,6 +70,8 @@ func _run_pending_lint() -> void:
 		_store(_trait, _pending_lint_path, TraitCollision.check(_pending_lint_text))
 	if _shadow_enabled():
 		_store(_shadow, _pending_lint_path, ShadowLint.check(_pending_lint_text))
+	if _duplicate_enabled():
+		_store(_duplicate, _pending_lint_path, MemberCollision.check(_pending_lint_text))
 	_pending_lint_path = ""
 	_pending_lint_text = ""
 
@@ -80,6 +83,8 @@ func lint_now(abs_path: String, text: String) -> void:
 		_store(_strenum, abs_path, StrenumArgLint.check(text, _engine))
 	if _shadow_enabled():
 		_store(_shadow, abs_path, ShadowLint.check(text))
+	if _duplicate_enabled():
+		_store(_duplicate, abs_path, MemberCollision.check(text))
 
 func _lint_enabled() -> bool:
 	return Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.LINT_WARNINGS, true)
@@ -89,6 +94,9 @@ func _traits_enabled() -> bool:
 
 func _shadow_enabled() -> bool:
 	return Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.SHADOW_ERRORS, true)
+
+func _duplicate_enabled() -> bool:
+	return Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.DUPLICATE_MEMBERS, true)
 
 # --- Queries ----------------------------------------------------------------
 
@@ -105,6 +113,8 @@ func all_diagnostics() -> Array[Diagnostic]:
 		paths[path] = true
 	for path in _shadow:
 		paths[path] = true
+	for path in _duplicate:
+		paths[path] = true
 	for path in _strenum:
 		paths[path] = true
 	var out: Array[Diagnostic] = []
@@ -119,6 +129,7 @@ func clear_file(file_path: String) -> void:
 	had = _lint.erase(file_path) or had
 	had = _trait.erase(file_path) or had
 	had = _shadow.erase(file_path) or had
+	had = _duplicate.erase(file_path) or had
 	had = _strenum.erase(file_path) or had
 	if had:
 		file_diagnostics_changed.emit(file_path, [] as Array[Diagnostic])
@@ -135,6 +146,9 @@ func clear_traits() -> void:
 
 func clear_shadow() -> void:
 	_clear_source(_shadow)
+
+func clear_duplicate() -> void:
+	_clear_source(_duplicate)
 
 func clear_strenum() -> void:
 	_clear_source(_strenum)
@@ -165,6 +179,8 @@ func _merged(file_path: String) -> Array[Diagnostic]:
 	for diag in _trait.get(file_path, []):
 		out.append(diag)
 	for diag in _shadow.get(file_path, []):
+		out.append(diag)
+	for diag in _duplicate.get(file_path, []):
 		out.append(diag)
 	for diag in _strenum.get(file_path, []):
 		out.append(diag)

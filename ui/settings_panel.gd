@@ -74,6 +74,7 @@ func _build() -> void:
 	_add_toggle(vbox, "Live error checking", SettingsKeys.SECTION_EDITOR, SettingsKeys.DIAGNOSTICS_ENABLED, true)
 	_add_toggle(vbox, "Lint warnings (project rules)", SettingsKeys.SECTION_EDITOR, SettingsKeys.LINT_WARNINGS, true)
 	_add_toggle(vbox, "Shadowed Godot names (error)", SettingsKeys.SECTION_EDITOR, SettingsKeys.SHADOW_ERRORS, true)
+	_add_toggle(vbox, "Duplicate class members (error)", SettingsKeys.SECTION_EDITOR, SettingsKeys.DUPLICATE_MEMBERS, true)
 	_add_toggle(vbox, "Debug logging", SettingsKeys.SECTION_DEBUG, SettingsKeys.LOG_ENABLED, true)
 
 	_add_header(vbox, "Shortcuts")

@@ -165,6 +165,30 @@ static func member_at_line(line: String) -> String:
 			return m.get_string(1)
 	return ""
 
+## The member declared on a single line as `{kind, name}` (kind ∈ class/function/variable/constant/
+## enum/signal), or `{}` if the line declares no member. Unlike `member_at_line` this also recognises
+## an inner `class X:` header and reports the declaration *kind*, for duplicate-member diagnostics.
+static func member_decl_at_line(line: String) -> Dictionary:
+	var clsm := _re_inner_class.search(line)
+	if clsm != null:
+		return {kind = "class", name = clsm.get_string(1)}
+	var fm := _re_func.search(line)
+	if fm != null:
+		return {kind = "function", name = fm.get_string(1)}
+	var vm := _re_var.search(line)
+	if vm != null:
+		return {kind = "variable", name = vm.get_string(1)}
+	var cm := _re_const.search(line)
+	if cm != null:
+		return {kind = "constant", name = cm.get_string(1)}
+	var em := _re_enum.search(line)
+	if em != null:
+		return {kind = "enum", name = em.get_string(1)}
+	var sm := _re_signal.search(line)
+	if sm != null:
+		return {kind = "signal", name = sm.get_string(1)}
+	return {}
+
 ## Maps each enum name in the document to its value identifiers (comment-stripped).
 static func enum_values(text: String) -> Dictionary[String, PackedStringArray]:
 	var result: Dictionary[String, PackedStringArray] = {}

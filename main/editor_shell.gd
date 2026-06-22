@@ -1907,6 +1907,12 @@ func _on_setting_changed(section: StringName, key: StringName) -> void:
 				_diagnostics.request_lint(_active_group.active_view.document.path, _active_group.active_view.document.text)
 		else:
 			_diagnostics.clear_shadow()
+	elif section == SettingsKeys.SECTION_EDITOR and key == SettingsKeys.DUPLICATE_MEMBERS:
+		if Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.DUPLICATE_MEMBERS, true):
+			if _active_group.active_view != null and _active_group.active_view.document != null:
+				_diagnostics.request_lint(_active_group.active_view.document.path, _active_group.active_view.document.text)
+		else:
+			_diagnostics.clear_duplicate()
 
 func _close_active() -> void:
 	if _active_group.active_view != null and _active_group.active_view.document != null:
