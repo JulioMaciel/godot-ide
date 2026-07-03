@@ -97,13 +97,7 @@ func _add_header(parent: Control, text: String) -> void:
 	parent.add_child(rule)
 
 func _add_toggle(parent: Control, label: String, section: StringName, key: StringName, default_value: bool) -> void:
-	var row := _row(label)
-	var check := CheckButton.new()
-	check.focus_mode = Control.FOCUS_NONE
-	check.button_pressed = Settings.get_bool(section, key, default_value)
-	check.toggled.connect(func(on: bool) -> void: Settings.set_bool(section, key, on))
-	row.add_child(check)
-	parent.add_child(row)
+	parent.add_child(SettingsToggleRow.new(label, section, key, default_value))
 
 func _add_number(parent: Control, label: String, section: StringName, key: StringName, default_value: int, min_value: int, max_value: int) -> void:
 	var row := _row(label)
@@ -141,14 +135,17 @@ func _add_shortcut_row(parent: Control, action: StringName) -> void:
 	row.add_child(reset)
 	parent.add_child(row)
 
-## A horizontal row whose leading label expands to push the controls to the right.
+## A horizontal row whose leading label keeps a fixed column width (matching
+## SettingsToggleRow) so its trailing control sits close to the label instead of at
+## the far edge of the panel.
 func _row(label: String) -> HBoxContainer:
 	var row := HBoxContainer.new()
+	row.add_theme_constant_override(&"separation", 6)
 	row.size_flags_horizontal = Control.SIZE_EXPAND_FILL
 	var text := Label.new()
 	text.text = label
 	text.add_theme_color_override(&"font_color", ThemeProvider.FG)
-	text.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	text.custom_minimum_size = Vector2(SettingsToggleRow.LABEL_MIN_WIDTH, 0)
 	row.add_child(text)
 	return row
 

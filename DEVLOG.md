@@ -2843,3 +2843,32 @@ Tests rewritten as behaviour specs: `navigation_history_test` gains
 `test_repeated_back_walks_strictly_older` and forward-truncation/cap cases; `navigation_tracker_test`
 gains `test_repeated_back_walks_older_not_pingpong` and `test_landing_note_does_not_fork_history`
 (both fail against the old two-stack design). Full suite (359) green; parse clean; EXE rebuilt.
+
+## 2026-07-03 — Settings panel: expandable toggle rows + tighter label/control spacing
+
+User wanted (1) toggle rows to optionally expand into a practical code sample of what the
+setting does, and (2) less dead space between a row's label and its control (the old `_row()`
+gave the label `SIZE_EXPAND_FILL`, stretching it across the whole panel width and pushing the
+control to the far edge).
+
+**New data file `ui/settings_toggle_examples.gd` (`SettingsToggleExamples`)**: mirrors the
+`DocEntry`/`DocsCatalog` shape — a `Dictionary[StringName, String]` keyed by `SettingsKeys`
+toggle consts, `example_for(key)` returns a short before/after snippet or `""`. Populated for
+23 of the 24 settings-panel toggles; `LOG_ENABLED` ("Debug logging") deliberately has none —
+no code sample applies, so its row gets no disclosure control ("where it makes sense").
+
+**New component `ui/settings_toggle_row.gd` (`SettingsToggleRow`, extends `VBoxContainer`)**:
+owns one toggle end-to-end (label, `CheckButton` wired to `Settings.get_bool`/`set_bool`,
+optional ▸/▾ disclosure button — same shape as `strenum_panel.gd`'s collapse button — that
+reveals a bordered code-sample panel below, styled like `docs_overlay._code_block`). The label
+gets a shared fixed `custom_minimum_size.x` (`LABEL_MIN_WIDTH = 300`) instead of expand-fill, so
+the control sits close to the label and every row still lines up in a column.
+
+**`ui/settings_view.gd`**: `_add_toggle` now just appends a `SettingsToggleRow`; `_row()` (still
+used by `_add_number`/`_add_button`/`_add_shortcut_row`) applies the same `LABEL_MIN_WIDTH`
+treatment so all row kinds are visually consistent.
+
+Tests: `tests/unit/settings_toggle_examples_test.gd` (known key → non-empty, unknown key →
+empty), `tests/unit/settings_toggle_row_test.gd` (disclosure presence toggles body visibility;
+absent when no example; checkbox still round-trips through `Settings`). Full suite (668) green;
+parse clean; EXE rebuilt.
