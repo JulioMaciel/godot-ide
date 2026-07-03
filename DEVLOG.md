@@ -17,6 +17,38 @@ when in doubt, `CLAUDE.md` reflects the current standing decision.
 
 ---
 
+## 2026-07-03 — Settings panel → Settings tab
+
+**Why.** The user wanted Settings opened as a tab in the editor's own tab/group system (VSCode-style),
+not a floating popup `Window`.
+
+**Mechanism — follows the `DocPageView`/`godot-doc://` precedent, but as a single global tab.**
+`ui/settings_panel.gd` (`SettingsPanel extends PopupWindow`) is deleted; its `_build()`/row-builder
+content moved verbatim into new `ui/settings_view.gd` (`SettingsView extends PanelContainer`, same
+shape as `DocPageView`), since none of that content was actually Window-dependent (only
+`title`/`min_size`/`wrap_controls`/`close_requested` were dropped). It's addressed by the fixed
+synthetic path `main/editor_shell.gd`'s `SETTINGS_PATH := "godot-settings://Settings"` — the trailing
+segment deliberately doubles as the tab title via `EditorDocument.display_name()`, so `TabStrip` needs
+no special-casing. `Ctrl+,` (`_open_settings`) now does the same dedup-open as `_open_doc_tab`:
+`_tree.has_path(SETTINGS_PATH)` → focus the existing tab; else `_active_group.store.open(...)`.
+
+`EditorGroup` gained a third parallel dict `settings_views: Dictionary[String, SettingsView]` +
+`active_settings_view`, alongside `views`/`doc_views` (`has()`/`is_empty()` now OR/AND all three — kept
+as a separate typed dict rather than a generalized one, since GDScript forbids `Variant`-typed
+collections). The tab is **ephemeral**, like doc-page tabs: a fresh `SettingsView` is built on open and
+freed on close (no more permanent hidden child), and it's excluded from indexing/diagnostics/auto-save/
+session-persistence/nav-history/Reopen-Closed-Tab the same way — `_is_doc_path` grew a sibling
+`_is_settings_path` and both are covered by a new `_is_synthetic_path` used at every one of those call
+sites. **It does not reopen after an app restart** (intentional — same as doc-page tabs).
+
+`ui/popup_window.gd` is untouched — still used by 5 other dialogs (rename/file-name/color-picker/
+icon-picker/return-type-list).
+
+**Test:** `tests/unit/editor_group_test.gd` (new) covers `has()`/`is_empty()` across all three dicts —
+previously untested even for the two-dict case.
+
+---
+
 ## 2026-06-22 — Per-file emoji icons + customizable tab labels
 
 **Why.** The user wanted to attach an icon to any file and have it show on its tab and in the file

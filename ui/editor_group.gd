@@ -19,6 +19,10 @@ var active_view: CodeEditorView = null
 # type (RichTextLabel page), so tracked separately. `active_view` is null while one of these is shown.
 var doc_views: Dictionary[String, DocPageView] = {}
 var active_doc_view: DocPageView = null
+# The single Settings tab (godot-settings://Settings) — interactive PanelContainer, tracked
+# separately for the same reason as doc_views (a different control type than a code view).
+var settings_views: Dictionary[String, SettingsView] = {}
+var active_settings_view: SettingsView = null
 var preview_path: String = ""  # the single reusable "preview" tab in this group, or ""
 
 func _init() -> void:
@@ -76,10 +80,10 @@ func _edge_at(at_position: Vector2) -> Edge:
 		return Edge.BOTTOM
 	return Edge.CENTER
 
-## True if this group currently shows `path` (a code view or a documentation tab).
+## True if this group currently shows `path` (a code view, a documentation tab, or the settings tab).
 func has(path: String) -> bool:
-	return views.has(path) or doc_views.has(path)
+	return views.has(path) or doc_views.has(path) or settings_views.has(path)
 
 ## Whether the group has no open documents (drives split collapse).
 func is_empty() -> bool:
-	return views.is_empty() and doc_views.is_empty()
+	return views.is_empty() and doc_views.is_empty() and settings_views.is_empty()

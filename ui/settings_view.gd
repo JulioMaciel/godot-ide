@@ -1,11 +1,14 @@
-class_name SettingsPanel
-extends PopupWindow
-## Settings & shortcuts dialog (dark, embedded). Toggles/numbers write to the `Settings`
-## autoload; shortcut rows go through a ShortcutRegistry. Presentation only — it persists
-## values and lets the shell react to Settings.settings_changed for live theme/tab updates.
+class_name SettingsView
+extends PanelContainer
+## Settings & shortcuts tab content (dark). Toggles/numbers write to the `Settings` autoload;
+## shortcut rows go through a ShortcutRegistry. Presentation only — it persists values and lets
+## the shell react to Settings.settings_changed for live theme/tab updates. Hosted as a synthetic
+## tab (godot-settings://Settings) in an EditorGroup's editor_host, same shape as DocPageView.
 
 ## Emitted when the user clicks "Customize return-type list…"; the shell opens the editor dialog.
 signal customize_return_types_requested
+## Emitted on click/interaction so the shell can mark this tab's group active.
+signal focus_taken
 
 var _registry: ShortcutRegistry
 var _capture_buttons: Dictionary[StringName, ShortcutCaptureButton] = {}
@@ -19,17 +22,12 @@ func setup(registry: ShortcutRegistry) -> void:
 # --- Construction -----------------------------------------------------------
 
 func _build() -> void:
-	title = "Settings"
-	min_size = Vector2i(440, 480)
-	wrap_controls = true
-	visible = false
-	close_requested.connect(hide)
-
-	var background := ColorRect.new()
-	background.color = ThemeProvider.SURFACE
-	background.set_anchors_preset(Control.PRESET_FULL_RECT)
-	background.mouse_filter = Control.MOUSE_FILTER_IGNORE
-	add_child(background)
+	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	mouse_filter = Control.MOUSE_FILTER_STOP
+	gui_input.connect(_on_gui_input)
+	var panel_style := StyleBoxFlat.new()
+	panel_style.bg_color = ThemeProvider.SURFACE
+	add_theme_stylebox_override(&"panel", panel_style)
 
 	var margin := MarginContainer.new()
 	margin.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -80,6 +78,10 @@ func _build() -> void:
 	_add_header(vbox, "Shortcuts")
 	for action: StringName in ShortcutDefaults.ordered_actions():
 		_add_shortcut_row(vbox, action)
+
+func _on_gui_input(event: InputEvent) -> void:
+	if event is InputEventMouseButton and (event as InputEventMouseButton).pressed:
+		focus_taken.emit()
 
 # --- Row builders -----------------------------------------------------------
 

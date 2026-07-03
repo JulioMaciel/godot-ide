@@ -9,6 +9,9 @@ const DEFAULT_PROJECT_DIR := "C:/Users/User/Documents/Godot/stronghold"
 ## Synthetic path scheme for read-only engine-documentation tabs (`godot-doc://Sprite2D`). Such tabs
 ## are not files: they skip indexing, diagnostics, auto-save and session persistence.
 const DOC_SCHEME := "godot-doc://"
+## Synthetic path for the single Settings tab. Trailing segment doubles as the tab title
+## (EditorDocument.display_name() -> "Settings"), so no TabStrip special-casing is needed.
+const SETTINGS_PATH := "godot-settings://Settings"
 static var _CARET_MARK := char(0xFFFF)  # transient caret sentinel for line re-spacing
 
 var _tree: EditorGroupTree              # the split layout (N nestable editor groups)
@@ -57,7 +60,6 @@ var _folder_color_dialog: ColorPickerDialog
 var _pending_folder_color_path: String = ""
 
 var _shortcuts: ShortcutRegistry
-var _settings_panel: SettingsPanel
 var _find_bar: FindBar
 var _find: FindController
 var _search_panel: SearchPanel
@@ -100,12 +102,8 @@ func _ready() -> void:
 
 func _setup_shortcuts() -> void:
 	_shortcuts = ShortcutRegistry.new()
-	_settings_panel = SettingsPanel.new()
-	add_child(_settings_panel)
-	_settings_panel.setup(_shortcuts)
 	_return_type_list_dialog = ReturnTypeListDialog.new()
 	add_child(_return_type_list_dialog)
-	_settings_panel.customize_return_types_requested.connect(_return_type_list_dialog.open)
 	_rename_dialog = RenameDialog.new()
 	add_child(_rename_dialog)
 	_rename_dialog.rename_confirmed.connect(_on_rename_confirmed)
@@ -695,10 +693,20 @@ func _move_doc(path: String, target: EditorGroup) -> void:
 func _is_doc_path(path: String) -> bool:
 	return path.begins_with(DOC_SCHEME)
 
+## True for the single synthetic Settings tab (godot-settings://Settings) — not a real file.
+func _is_settings_path(path: String) -> bool:
+	return path == SETTINGS_PATH
+
+## True for any synthetic tab (doc page or the Settings tab) — never indexed/saved/persisted.
+func _is_synthetic_path(path: String) -> bool:
+	return _is_doc_path(path) or _is_settings_path(path)
+
 func _on_document_opened(doc: EditorDocument, group: EditorGroup) -> void:
 	if _is_doc_path(doc.path):
 		# A read-only documentation page (RichTextLabel), not a code view — never indexed as a file.
 		group.doc_views[doc.path] = _create_doc_view(doc, group)
+	elif _is_settings_path(doc.path):
+		group.settings_views[doc.path] = _create_settings_view(group)
 	else:
 		_engine.refresh_file(doc.path, doc.text)
 		group.views[doc.path] = _create_view(doc, group)
@@ -719,6 +727,12 @@ func _on_document_closed(path: String, group: EditorGroup) -> void:
 			group.active_doc_view = null
 		page.queue_free()
 		group.doc_views.erase(path)
+	if group.settings_views.has(path):
+		var settings: SettingsView = group.settings_views[path]
+		if settings == group.active_settings_view:
+			group.active_settings_view = null
+		settings.queue_free()
+		group.settings_views.erase(path)
 	if path == group.preview_path:
 		group.preview_path = ""
 	_carets.erase(path)
@@ -738,7 +752,7 @@ func _on_active_changed(doc: EditorDocument, group: EditorGroup) -> void:
 	# keeps its own "current" rather than reading the outgoing view, which preview-tab replacement may
 	# already have freed. Doc-page tabs are skipped, so leaving one returns to the last real file.
 	# Recording is suppressed during session restore and Back/Forward jumps (see set_suppressed).
-	if not _is_doc_path(doc.path):
+	if not _is_synthetic_path(doc.path):
 		_nav.note(doc.path, _carets.get(doc.path, Vector2i.ZERO))
 	if group.active_view != null:
 		group.active_view.visible = false
@@ -746,6 +760,9 @@ func _on_active_changed(doc: EditorDocument, group: EditorGroup) -> void:
 	if group.active_doc_view != null:
 		group.active_doc_view.visible = false
 		group.active_doc_view = null
+	if group.active_settings_view != null:
+		group.active_settings_view.visible = false
+		group.active_settings_view = null
 	if group.views.has(doc.path):
 		var view: CodeEditorView = group.views[doc.path]
 		view.visible = true
@@ -756,11 +773,15 @@ func _on_active_changed(doc: EditorDocument, group: EditorGroup) -> void:
 		var page: DocPageView = group.doc_views[doc.path]
 		page.visible = true
 		group.active_doc_view = page
+	elif group.settings_views.has(doc.path):
+		var settings: SettingsView = group.settings_views[doc.path]
+		settings.visible = true
+		group.active_settings_view = settings
 	group.tab_strip.set_active(doc.path)
 	_set_active_group(group)  # activating a doc focuses its group
 	# Check the focused file for errors + lint warnings (once on focus — not on bulk restore).
-	# Documentation tabs aren't files — never compile/lint them.
-	if _diagnostics != null and not _restoring and not _is_doc_path(doc.path):
+	# Documentation/settings tabs aren't files — never compile/lint them.
+	if _diagnostics != null and not _restoring and not _is_synthetic_path(doc.path):
 		_diagnostics.check(doc.path)
 		_diagnostics.request_lint(doc.path, doc.text)
 	_save_session()
@@ -832,6 +853,16 @@ func _create_doc_view(doc: EditorDocument, group: EditorGroup) -> DocPageView:
 	group.editor_host.add_child(view)
 	view.display(doc.text)
 	view.focus_taken.connect(_set_active_group.bind(group))
+	return view
+
+## Builds the Settings tab content. A fresh SettingsView is created each time the tab is
+## (re)opened — the tab is ephemeral, freed on close, so wiring is redone every time.
+func _create_settings_view(group: EditorGroup) -> SettingsView:
+	var view := SettingsView.new()
+	group.editor_host.add_child(view)
+	view.setup(_shortcuts)
+	view.focus_taken.connect(_set_active_group.bind(group))
+	view.customize_return_types_requested.connect(_return_type_list_dialog.open)
 	return view
 
 ## A tab was dropped onto a view's editing area (CodeEdit forwards what its own mouse_filter would
@@ -1631,10 +1662,10 @@ func _capture_layout() -> Dictionary:
 func _capture_node(node: Node) -> Dictionary:
 	if node is EditorGroup:
 		var group := node as EditorGroup
-		# Documentation tabs are synthetic (no file on disk) — keep them out of the persisted session.
+		# Documentation/settings tabs are synthetic (no file on disk) — keep them out of the session.
 		var files := PackedStringArray()
 		for path in group.tab_strip.ordered_paths():
-			if not _is_doc_path(path):
+			if not _is_synthetic_path(path):
 				files.append(path)
 		var active := group.active_view.document.path if group.active_view != null and group.active_view.document != null else ""
 		if _is_doc_path(active):
@@ -1918,7 +1949,10 @@ func _fill_match_cases(caret_line: int) -> void:
 	DebugLog.line("[match-fill] header %d, %d value(s)" % [header, values.size()])
 
 func _open_settings() -> void:
-	_settings_panel.popup_centered(Vector2i(480, 560))
+	if _tree.has_path(SETTINGS_PATH):
+		_focus_path(SETTINGS_PATH)
+	else:
+		_active_group.store.open(SETTINGS_PATH, "")
 
 ## F12: jump to the declaration of the symbol under the caret (opens its file if needed). When the
 ## symbol has no project source (an engine class/member) it opens that class's documentation tab,
@@ -2139,11 +2173,11 @@ func _close_active() -> void:
 		_record_closed(path)
 		_active_group.store.close(path)
 
-## Tracks a user-initiated tab close for Ctrl+Shift+T. Skipped for doc-page tabs (no file to reopen)
-## and deliberately not called for moves between groups (_move_doc) or preview-tab replacement
-## (_open_preview) — neither is a "close" the user would expect Reopen Closed Tab to undo.
+## Tracks a user-initiated tab close for Ctrl+Shift+T. Skipped for synthetic tabs (doc pages,
+## settings — no file to reopen) and deliberately not called for moves between groups (_move_doc)
+## or preview-tab replacement (_open_preview) — neither is a "close" Reopen Closed Tab should undo.
 func _record_closed(path: String) -> void:
-	if _is_doc_path(path):
+	if _is_synthetic_path(path):
 		return
 	_closed_tabs.record(path, _carets.get(path, Vector2i.ZERO))
 
