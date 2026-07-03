@@ -2872,3 +2872,32 @@ Tests: `tests/unit/settings_toggle_examples_test.gd` (known key → non-empty, u
 empty), `tests/unit/settings_toggle_row_test.gd` (disclosure presence toggles body visibility;
 absent when no example; checkbox still round-trips through `Settings`). Full suite (668) green;
 parse clean; EXE rebuilt.
+
+## 2026-07-03 (v2) — Settings code samples: real syntax colors, not one flat color
+
+Follow-up: the code samples added above were rendered as a single flat green (`ThemeProvider.STRING`)
+Label, same shallow approach as `docs_overlay._code_block`. User asked for the real editor syntax
+colors instead.
+
+**New `features/code_sample_highlighter.gd` (`CodeSampleHighlighter`)**: pure/static,
+`to_bbcode(text) -> String`. Hand-scanned character-by-character (no regex — samples are short UI
+strings, not real parsing) recognizing `#` comments, `&"…"`/`&'…'` StringName literals vs plain
+`"…"`/`'…'` strings, numbers, and words — classifying words against `GdScriptLexicon.KEYWORDS` /
+`BUILTIN_TYPES` / `GLOBAL_FUNCTIONS` (the same shared vocabulary `GdScriptHighlighterFactory` uses
+for the real CodeEdit highlighter), a trailing `(` (function call), or `ALL_CAPS` (constant);
+everything resolves through `SyntaxColors` so a user's syntax-color overrides apply here too, not
+just ThemeProvider defaults. Emits `[color=#hex]…[/color]` spans; literal `[`/`]` in a sample are
+escaped to `[lb]`/`[rb]` so they don't get parsed as BBCode tags.
+
+**Gotcha hit and fixed**: the first `_escape` used chained `raw.replace("[", "[lb]").replace("]",
+"[rb]")` — the replacement text `[lb]`/`[rb]` itself contains brackets, so the second `.replace`
+re-matched brackets introduced by the first, corrupting `[lb]` into `[lb[rb]`. Fixed with a single
+character-by-character pass instead of two sequential global replaces.
+
+**`SettingsToggleRow._code_block`**: swapped the flat-colored `Label` for a `RichTextLabel`
+(`bbcode_enabled = true`, `fit_content = true`, `scroll_active = false`,
+`.text = CodeSampleHighlighter.to_bbcode(text)`).
+
+Tests: `tests/unit/code_sample_highlighter_test.gd` — keyword/string/StringName/number/comment each
+get their real color, brackets are escaped, and a mixed sample isn't one flat color (the regression
+this fixes). Full suite (675) green; parse clean; EXE rebuilt.

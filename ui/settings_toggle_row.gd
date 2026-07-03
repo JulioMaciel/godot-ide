@@ -79,8 +79,11 @@ func _code_block(text: String) -> Control:
 	style.set_content_margin_all(6)
 	style.set_corner_radius_all(3)
 	panel.add_theme_stylebox_override(&"panel", style)
-	var label := Label.new()
-	label.text = text
-	label.add_theme_color_override(&"font_color", ThemeProvider.STRING)
-	panel.add_child(label)
+	var rtl := RichTextLabel.new()
+	rtl.bbcode_enabled = true
+	rtl.fit_content = true
+	rtl.scroll_active = false
+	rtl.add_theme_color_override(&"default_color", ThemeProvider.FG)
+	rtl.text = CodeSampleHighlighter.to_bbcode(text)
+	panel.add_child(rtl)
 	return panel
