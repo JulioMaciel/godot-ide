@@ -17,6 +17,47 @@ when in doubt, `CLAUDE.md` reflects the current standing decision.
 
 ---
 
+## 2026-07-04 — Auto-type assist flips from explicit type to `:=` inference
+
+**Why.** `AutoTypeController` (on line-leave) and `VarValueSugar` (the `var n 9` shorthand) both
+force-expanded a declaration to an explicit `: Type =` form. That's backwards from the project's own
+style — CLAUDE.md's typing rule already treats `:=` as fine whenever the RHS has a known type, and
+`INLAY_TYPE_HINTS` already shows the resolved type as a ghost hint next to a `:=` decl — so the tool
+was fighting its own inlay-hint feature by writing the verbose form into source moments after the hint
+would've shown it for free. User asked to flip both to `:=`; confirmed scope as feature-behavior only
+(no mass reformat of this repo's own `.gd` files) and to drop the "Add explicit type" quick-fix entry
+rather than keep it as an escape hatch.
+
+**Mechanism.** `CompletionEngine._re_untyped_decl` (matches both `:=` and `=`) stays, still driving
+`inferred_decl_type` for the inlay hint. A new `_re_untyped_assign` matches **only** the plain
+`NAME = RHS` form (mirrors `QuickFix._re_untyped`'s `=(?!=)` shape, which naturally excludes `:=`
+since the character right after the name isn't `=`). `rewrite_untyped_declaration` now uses that
+narrower regex and emits `"NAME := RHS"` instead of `"NAME: Type = RHS"` — a line already written as
+`:=` no longer matches at all, so it's left alone. `VarValueSugar.rewrite`'s output template dropped
+the type field the same way (`var n 9` → `var n := 9`); the classifier still computes a type
+internally to validate the token, it's just not written to source anymore.
+
+**Correctness fix caught along the way.** A few curated builtin members (`Dictionary.get`,
+`Array.pop_back/pop_front/pop_at/reduce/max/min/pick_random/find_key/get_or_add` —
+`intel/builtin_type_members.gd:69-78`) resolve to the literal type `"Variant"`. Under the old explicit-
+type output that became `: Variant =` (ugly but caught by `gd_linter`'s general `_re_variant` rule).
+Under `:=`-only output it would've become `var data := cfg.get("k")` — which `_re_get_infer` only
+catches for the `.get(` shape specifically, so `.pop_back()`/`.max()`/etc. would've slipped through
+**unflagged**, silently violating the "never `:=` on Variant" rule. Fixed by having `infer_type` treat
+a resolved `"Variant"` the same as unresolved (`""`) everywhere, not just in the new write path.
+
+**Removed:** the "Add explicit type" quick-fix (Ctrl+.) entry in `main/editor_shell.gd`'s
+`_collect_quick_fixes` — only "Use ':=' inference" (`QuickFix.to_inferred_assign`) remains for an
+untyped decl.
+
+**Test:** updated `tests/unit/completion_engine_test.gd`, `tests/unit/auto_type_controller_test.gd`,
+`tests/unit/var_value_sugar_test.gd`, `tests/unit/code_editor_typing_test.gd`,
+`tests/e2e/auto_type_line_left_ordering_test.gd`, `tests/e2e/gui_input_dispatch_test.gd`; added a new
+Variant-guard regression test in `completion_engine_test.gd`. Supersedes the "DONE — auto type-by-value"
+entry further below (explicit-type output is no longer produced automatically).
+
+---
+
 ## 2026-07-03 — Settings panel → Settings tab
 
 **Why.** The user wanted Settings opened as a tab in the editor's own tab/group system (VSCode-style),

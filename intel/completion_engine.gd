@@ -22,6 +22,10 @@ static var _re_type_return := RegEx.create_from_string("->\\s*\\w*$")
 # An untyped/inferred `var|const NAME (:=|=) RHS` (with optional annotations). NOT a
 # `NAME: Type = ...` (already typed). g1=indent+annotations, g2=var/const, g3=name, g4=RHS.
 static var _re_untyped_decl := RegEx.create_from_string("^(\\s*(?:@\\w+(?:\\s*\\([^)]*\\))?\\s+)*)(var|const)\\s+([A-Za-z_]\\w*)\\s*(?::=|=)\\s*(.+)$")
+# Same, but ONLY the plain `NAME = RHS` form (no `:=` — a `:` right after the name makes the
+# literal `=` fail to match here, so `var x := 5` is correctly excluded). Drives the auto-rewrite
+# to `:=`, which must never touch a line that's already in that form.
+static var _re_untyped_assign := RegEx.create_from_string("^(\\s*(?:@\\w+(?:\\s*\\([^)]*\\))?\\s+)*)(var|const)\\s+([A-Za-z_]\\w*)\\s*=(?!=)\\s*(.+)$")
 # A pure identifier/member/call chain (no operators) — safe to type-resolve.
 static var _re_clean_chain := RegEx.create_from_string("^[A-Za-z_]\\w*(?:\\s*\\([^()]*\\))?(?:\\s*\\.\\s*[A-Za-z_]\\w*(?:\\s*\\([^()]*\\))?)*$")
 static var _re_int := RegEx.create_from_string("^-?(?:0x[0-9A-Fa-f_]+|0b[01_]+|\\d[\\d_]*)$")
@@ -620,17 +624,18 @@ func _is_ident_char(ch: String) -> bool:
 
 # --- Auto type-by-value -----------------------------------------------------
 
-## Returns an explicitly-typed rewrite of an untyped/inferred `var|const` line, or ""
-## if it isn't such a declaration or the value's type can't be confidently inferred.
+## Returns a `:=`-normalized rewrite of a plain untyped `var|const NAME = RHS` line, or ""
+## if it isn't such a declaration, it's already `:=`, or the value's type can't be
+## confidently inferred (never emits `:=` on a Variant-returning RHS — see infer_type).
 func rewrite_untyped_declaration(text: String, line: String) -> String:
-	var m := _re_untyped_decl.search(line)
+	var m := _re_untyped_assign.search(line)
 	if m == null:
 		return ""
 	var rhs := m.get_string(4).strip_edges()
 	var inferred := infer_type(text, rhs)
 	if inferred.is_empty():
 		return ""
-	return "%s%s %s: %s = %s" % [m.get_string(1), m.get_string(2), m.get_string(3), inferred, rhs]
+	return "%s%s %s := %s" % [m.get_string(1), m.get_string(2), m.get_string(3), rhs]
 
 ## The inferred type of an untyped/inferred `var|const NAME (:=|=) RHS` line, or "" when it isn't such a
 ## declaration or the type can't be confidently inferred. Drives the non-invasive inlay type hint —
@@ -640,7 +645,10 @@ func inferred_decl_type(text: String, line: String) -> String:
 	return infer_type(text, m.get_string(4).strip_edges()) if m != null else ""
 
 ## Best-effort type of an initializer: literals, `Type(...)`/`Type.new()`, and clean
-## identifier/member/call chains. "" when ambiguous (operators, indexing, comments…).
+## identifier/member/call chains. "" when ambiguous (operators, indexing, comments…) or
+## when the resolved type is "Variant" (some curated builtin members — Dictionary.get,
+## Array.pop_back/max/…, see BuiltinTypeMembers — report Variant; `:=` on those is banned
+## per project rule, so treat it the same as unresolved rather than ever emitting it).
 func infer_type(text: String, expr: String) -> String:
 	var e := expr.strip_edges()
 	if e.is_empty():
@@ -655,7 +663,8 @@ func infer_type(text: String, expr: String) -> String:
 	if ctor != null and _is_type_name(ctor.get_string(1)):
 		return ctor.get_string(1)
 	if _re_clean_chain.search(e) != null:
-		return _expression_type(text, e)
+		var chain_type := _expression_type(text, e)
+		return "" if chain_type == "Variant" else chain_type
 	return ""
 
 func _is_type_name(name: String) -> bool:

@@ -1822,7 +1822,7 @@ func _move_lines_active(direction: int) -> void:
 
 ## Ctrl+.: the context action. Collects every fix available at the caret (lint auto-fixes for the
 ## line + match-case fill) and applies it directly when there's exactly one, or pops a menu when
-## several apply (e.g. an untyped decl offers both ':=' and an explicit type).
+## several apply.
 func _apply_quick_fix() -> void:
 	if _active_group.active_view == null:
 		return
@@ -1849,9 +1849,6 @@ func _collect_quick_fixes(line: int) -> Array[QuickFixOption]:
 	var infer_fix := QuickFix.to_inferred_assign(src)
 	if not infer_fix.is_empty():
 		options.append(_line_fix(line, "Use ':=' inference", infer_fix))
-	var typed_fix := _engine.rewrite_untyped_declaration(_active_group.active_view.text, src)
-	if not typed_fix.is_empty():
-		options.append(_line_fix(line, "Add explicit type", typed_fix))
 	var header := _engine.match_header_line(_active_group.active_view.text, line)
 	if header >= 0 and not _engine.match_case_values(_active_group.active_view.text, header).is_empty():
 		options.append(QuickFixOption.new("Fill missing match cases", _fill_match_cases.bind(line)))

@@ -1,8 +1,9 @@
 class_name AutoTypeController
 extends RefCounted
-## Auto type-by-value: when the caret leaves a line, rewrites an untyped/inferred
-## `var`/`const` declaration to an explicit type inferred from its value, e.g.
-## `var x := Vector2(1, 2)` -> `var x: Vector2 = Vector2(1, 2)`.
+## Auto type-by-value: when the caret leaves a line, normalizes a plain untyped
+## `var`/`const NAME = RHS` declaration to Godot's `:=` inference form, e.g.
+## `var x = Vector2(1, 2)` -> `var x := Vector2(1, 2)`. A line already written as
+## `:=` is left as-is.
 ## Toggle: `editor/auto_type_by_value` (default on). Only rewrites when the type can be
 ## confidently inferred; ambiguous expressions are left untouched.
 

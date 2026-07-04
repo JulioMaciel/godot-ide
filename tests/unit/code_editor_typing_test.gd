@@ -57,30 +57,30 @@ func test_bracket_after_dictionary_decl_becomes_brace() -> void:
 func test_var_value_int_decl_becomes_typed() -> void:
 	var view := _make_view("var number 9")
 	await _seed_and_type(view, "var number 9", 12, " ")  # space after "9"
-	assert_eq(view.get_line(0), "var number: int = 9")
+	assert_eq(view.get_line(0), "var number := 9")
 
 
 func test_var_value_stringname_decl() -> void:
 	var view := _make_view("var text tx")
 	await _seed_and_type(view, "var text tx", 11, " ")
-	assert_eq(view.get_line(0), "var text: StringName = &\"tx\"")
+	assert_eq(view.get_line(0), "var text := &\"tx\"")
 
 
 func test_var_value_bool_decl() -> void:
 	var view := _make_view("var flag t")
 	await _seed_and_type(view, "var flag t", 10, " ")
-	assert_eq(view.get_line(0), "var flag: bool = true")
+	assert_eq(view.get_line(0), "var flag := true")
 
 
 func test_var_value_vector_decl_no_equals() -> void:
 	var view := _make_view("var p v2,4")
 	await _seed_and_type(view, "var p v2,4", 10, " ")
-	assert_eq(view.get_line(0), "var p: Vector2i = Vector2i(2,4)")
+	assert_eq(view.get_line(0), "var p := Vector2i(2,4)")
 
 
 func test_var_value_enter_expands_and_adds_line() -> void:
 	var view := _make_view("var number 9")
 	view.set_document_text("var number 9", 0, 12)  # caret at end of the shorthand
 	assert_true(view._try_expand_var_value())
-	assert_eq(view.get_line(0), "var number: int = 9")
+	assert_eq(view.get_line(0), "var number := 9")
 	assert_eq(view.get_line_count(), 2)  # Enter dropped to a fresh line

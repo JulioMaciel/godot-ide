@@ -57,8 +57,8 @@ static func entries() -> Array[DocEntry]:
 		"A by-name signal call is rewritten to the direct Godot 4 form.",
 		"connect(\"pressed\", cb)   →   pressed.connect(cb)\nemit_signal(\"hit\", n)    →   hit.emit(n)"))
 	e.append(DocEntry.new(QUICK_FIX, "Type an untyped declaration",
-		"An untyped var/const offers both ':=' inference and an explicit type (a menu appears when several fixes apply).",
-		"var x = 5   →   var x := 5   |   var x: int = 5"))
+		"An untyped var/const gets ':=' inference added.",
+		"var x = 5   →   var x := 5"))
 
 	e.append(DocEntry.new(DIAGNOSTICS, "Live error checking",
 		"Parse errors are highlighted in the line (red tint + gutter dot + hover message) and listed in the Problems panel.",
@@ -130,8 +130,8 @@ static func entries() -> Array[DocEntry]:
 		"Right-click a function's '-> Type' token for a types-only menu (void, builtins, file enums, project classes, string-enums); picking one swaps the type and seeds a 'return <default>' when the body has none. The list is customizable in settings.",
 		"func score() -> void:   →  (pick int)  →  func score() -> int:\n                                            return 0"))
 	e.append(DocEntry.new(TYPING, "Auto type-by-value",
-		"On leaving the line, an untyped/inferred var is rewritten to an explicit type from its value.",
-		"var v := Vector2(1, 2)   →   var v: Vector2 = Vector2(1, 2)"))
+		"On leaving the line, an untyped var is normalized to ':=' inference from its value.",
+		"var v = Vector2(1, 2)   →   var v := Vector2(1, 2)"))
 	e.append(DocEntry.new(TYPING, "Vector abbreviations",
 		"'v2' + space → Vector2, 'v2i' → Vector2i (only as a standalone, non-naming token).",
 		"v2    →   Vector2\nv2i   →   Vector2i"))

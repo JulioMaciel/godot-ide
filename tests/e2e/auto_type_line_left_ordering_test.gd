@@ -35,7 +35,7 @@ func _spy_rewrite_applied(doc: EditorDocument) -> void:
 
 func test_deferred_rewrite_lands_after_line_left_validate_and_signals_reapplication() -> void:
 	var auto_type := AutoTypeController.new(CompletionEngine.new())
-	var view := _make_view("var x := 5\nvar y := 1")
+	var view := _make_view("var x = 5\nvar y = 1")
 	# Mirrors editor_shell.gd's connection order: auto-type first, then the validate listener.
 	view.line_left.connect(auto_type.on_line_left)
 	view.line_left.connect(_spy_validate)
@@ -48,16 +48,16 @@ func test_deferred_rewrite_lands_after_line_left_validate_and_signals_reapplicat
 
 	# _validated_lines was captured synchronously inside the line_left emission, strictly before
 	# the deferred rewrite flushes — so it pins the real bug: validation sees the PRE-rewrite text.
-	assert_eq(_validated_lines, ["var x := 5"])
+	assert_eq(_validated_lines, ["var x = 5"])
 	# By now (same frame's deferred-call flush) the rewrite has landed, and the new signal fired —
 	# proving editor_shell can re-validate against the real final text instead of staying stale.
-	assert_eq(view.get_line(0), "var x: int = 5")
+	assert_eq(view.get_line(0), "var x := 5")
 	assert_eq(_rewrite_applied_docs.size(), 1)
 
 
 func test_no_rewrite_applied_signal_when_value_is_ambiguous() -> void:
 	var auto_type := AutoTypeController.new(CompletionEngine.new())
-	var view := _make_view("var x := foo + bar\nvar y := 1")
+	var view := _make_view("var x = foo + bar\nvar y = 1")
 	view.line_left.connect(auto_type.on_line_left)
 	auto_type.rewrite_applied.connect(_spy_rewrite_applied)
 
@@ -65,14 +65,14 @@ func test_no_rewrite_applied_signal_when_value_is_ambiguous() -> void:
 	view.set_caret_line(1)
 	await _await_frames(2)
 
-	assert_eq(view.get_line(0), "var x := foo + bar")  # left untouched — type can't be inferred
+	assert_eq(view.get_line(0), "var x = foo + bar")  # left untouched — type can't be inferred
 	assert_empty(_rewrite_applied_docs)
 
 
 func test_no_rewrite_applied_signal_when_setting_disabled() -> void:
 	Settings.set_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.AUTO_TYPE_BY_VALUE, false)
 	var auto_type := AutoTypeController.new(CompletionEngine.new())
-	var view := _make_view("var x := 5\nvar y := 1")
+	var view := _make_view("var x = 5\nvar y = 1")
 	view.line_left.connect(auto_type.on_line_left)
 	auto_type.rewrite_applied.connect(_spy_rewrite_applied)
 
@@ -80,5 +80,5 @@ func test_no_rewrite_applied_signal_when_setting_disabled() -> void:
 	view.set_caret_line(1)
 	await _await_frames(2)
 
-	assert_eq(view.get_line(0), "var x := 5")  # disabled — left untouched
+	assert_eq(view.get_line(0), "var x = 5")  # disabled — left untouched
 	assert_empty(_rewrite_applied_docs)

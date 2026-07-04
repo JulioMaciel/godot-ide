@@ -1,7 +1,7 @@
 class_name VarValueSugar
 ## Pure: the typed var-value shorthand. On a `var`/`const NAME <value>` line — no `=`, no `:` (the
 ## absence of `=` is the opt-in signal, distinguishing it from a reference like `var x = foo`) —
-## rewrites the declaration to a fully-typed literal: `var n 9` → `var n: int = 9`. The single value
+## rewrites the declaration to an inferred `:=` literal: `var n 9` → `var n := 9`. The single value
 ## token is classified:
 ##   9        → int        9
 ##   9.9      → float      9.9
@@ -28,8 +28,8 @@ static func rewrite(line_text: String) -> Dictionary:
 	var classified := _classify(m.get_string(4))
 	if classified.is_empty():
 		return {}
-	var new_line := "%s%s %s: %s = %s" % [
-		m.get_string(1), m.get_string(2), m.get_string(3), classified.type, classified.value]
+	var new_line := "%s%s %s := %s" % [
+		m.get_string(1), m.get_string(2), m.get_string(3), classified.value]
 	return {line = new_line, caret = new_line.length()}
 
 ## Maps a value token to {type, value} (the literal as it should appear in source), or {} when the

@@ -90,7 +90,7 @@ func test_var_value_enter_keeps_first_visible_line() -> void:
 	view.set_caret_column(view.get_line(edit_line).length())
 	assert_true(view._try_expand_var_value())
 	await _await_frames(2)
-	assert_eq(view.get_line(edit_line), "var n%d: int = %d" % [edit_line, edit_line])
+	assert_eq(view.get_line(edit_line), "var n%d := %d" % [edit_line, edit_line])
 	assert_eq(view.get_first_visible_line(), top_before)  # top did not drift
 
 

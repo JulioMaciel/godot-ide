@@ -628,8 +628,8 @@ func _try_vector_token(line: int, token_end: int, abbr: String, full: String, ke
 	_suppress_text_signal = false
 	return true
 
-## Typing a space after a `var/const NAME <value>` shorthand (no `=`/`:`) rewrites it to a fully-typed
-## literal: `var n 9 ` → `var n: int = 9`. The value is classified by VarValueSugar (int/float/bool/
+## Typing a space after a `var/const NAME <value>` shorthand (no `=`/`:`) rewrites it to an inferred
+## `:=` literal: `var n 9 ` → `var n := 9`. The value is classified by VarValueSugar (int/float/bool/
 ## StringName/Vector). Declaration-only; the helper bails on anything it doesn't recognise. Gated by
 ## `editor/var_value_sugar`. (The Enter trigger is `_try_expand_var_value` in `_gui_input`.)
 func _expand_var_value() -> bool:

@@ -11,7 +11,7 @@ static func _examples() -> Dictionary[StringName, String]:
 
 	e[SettingsKeys.AUTOCOMPLETE_ENABLED] = "var s: Sprite2D\ns.   # texture, position, rotation, …"
 	e[SettingsKeys.AUTO_SAVE] = "# edit a file, stop typing ~1.5s\n# → written to disk automatically"
-	e[SettingsKeys.AUTO_TYPE_BY_VALUE] = "var v := Vector2(1, 2)   →   var v: Vector2 = Vector2(1, 2)"
+	e[SettingsKeys.AUTO_TYPE_BY_VALUE] = "var v = Vector2(1, 2)   →   var v := Vector2(1, 2)"
 	e[SettingsKeys.INLAY_TYPE_HINTS] = "var hp := 100        100  : int"
 	e[SettingsKeys.SIGNATURE_HELP] = "move(  →  move(target: Vector2, speed: float)"
 	e[SettingsKeys.HIDE_PRIVATE_MEMBERS] = "self.   # _internal_state hidden, health/position shown"
@@ -21,7 +21,7 @@ static func _examples() -> Dictionary[StringName, String]:
 	e[SettingsKeys.QUICK_SYMBOLS] = "@   at line start   →   @onready / @export list"
 	e[SettingsKeys.INPUT_SHIFTING] = "7   →   &&\n\\   →   ||"
 	e[SettingsKeys.NEWLINE_SUGAR] = "v    →   var \nf    →   func () -> void:"
-	e[SettingsKeys.VAR_VALUE_SUGAR] = "var x 9   →   var x: int = 9"
+	e[SettingsKeys.VAR_VALUE_SUGAR] = "var x 9   →   var x := 9"
 	e[SettingsKeys.FORCE_RETURN_TYPE] = "func f():   →   func f() -> void:"
 	e[SettingsKeys.HIGHLIGHT_CURRENT_LINE] = "# the line the caret sits on\n# gets a faint background tint"
 	e[SettingsKeys.LINE_COMMENT_BUTTON] = "# a floating toggle appears\n# on the focused line's gutter"

@@ -123,7 +123,7 @@ func test_enter_triggers_var_value_sugar_via_gui_input() -> void:
 	view.set_caret_line(0)
 	view.set_caret_column(7)
 	view._gui_input(_key(KEY_ENTER))
-	assert_eq(view.get_line(0), "var n: int = 9")
+	assert_eq(view.get_line(0), "var n := 9")
 	assert_eq(view.get_line_count(), 2)
 
 
@@ -133,7 +133,7 @@ func test_tab_triggers_var_value_sugar_via_gui_input() -> void:
 	view.set_caret_line(0)
 	view.set_caret_column(7)
 	view._gui_input(_key(KEY_TAB))
-	assert_eq(view.get_line(0), "var n: int = 9")
+	assert_eq(view.get_line(0), "var n := 9")
 	assert_eq(view.get_line_count(), 2)
 
 
@@ -181,7 +181,7 @@ func test_enter_does_not_fire_var_value_sugar_when_ordinary_completion_is_select
 	assert_true(view.get_code_completion_selected_index() >= 0)  # sanity: a real match got auto-selected
 
 	view._gui_input(_key(KEY_ENTER))
-	assert_false(view.get_line(2).contains("bool = true"))  # VarValueSugar's rewrite must not have fired
+	assert_false(view.get_line(2).contains(":= true"))  # VarValueSugar's rewrite must not have fired
 
 
 func test_tab_does_not_fire_var_value_sugar_when_ordinary_completion_is_selected() -> void:
@@ -195,4 +195,4 @@ func test_tab_does_not_fire_var_value_sugar_when_ordinary_completion_is_selected
 	assert_true(view.get_code_completion_selected_index() >= 0)
 
 	view._gui_input(_key(KEY_TAB))
-	assert_false(view.get_line(2).contains("bool = true"))
+	assert_false(view.get_line(2).contains(":= true"))

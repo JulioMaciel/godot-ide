@@ -184,9 +184,18 @@ func test_infer_type_from_literals_and_constructors() -> void:
 
 
 func test_rewrite_untyped_declaration() -> void:
-	assert_eq(_engine.rewrite_untyped_declaration("", "var x := 5"), "var x: int = 5")
-	# Already-typed declarations are not rewritten.
+	assert_eq(_engine.rewrite_untyped_declaration("", "var x = 5"), "var x := 5")
+	# Already-`:=` and already explicitly-typed declarations are not rewritten.
+	assert_eq(_engine.rewrite_untyped_declaration("", "var x := 5"), "")
 	assert_eq(_engine.rewrite_untyped_declaration("", "var x: int = 5"), "")
+
+
+func test_infer_type_treats_variant_as_unresolved() -> void:
+	# Dictionary.get resolves to Variant (BuiltinTypeMembers) — `:=` on it is banned project-wide,
+	# so infer_type must report it as unresolved rather than letting a caller emit `:=`.
+	var text := "var cfg: Dictionary = {}"
+	assert_eq(_engine.infer_type(text, "cfg.get(\"k\")"), "")
+	assert_eq(_engine.rewrite_untyped_declaration(text, "var data = cfg.get(\"k\")"), "")
 
 
 func test_inferred_decl_type_for_inlay_hint() -> void:
