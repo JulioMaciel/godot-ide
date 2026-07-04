@@ -1,46 +1,46 @@
 # This Godot Project
 
-Intends to be a minimalist multi-tab Godot script focused editor. Having default Godot editor script as base, but enhancing with some fancy IDE features from VSCODE and Jetbrains Rider. Like multi-tabs, better autocomplete, recommendations based on context, and auto highlighted compile errors in line.
+Minimalist multi-tab Godot script editor. Base = default Godot script editor; add fancy IDE features from VSCode + Jetbrains Rider: multi-tabs, better autocomplete, context-based recommendations, inline highlighted compile errors.
 
-Whenever it makes sense, the IDE should be able to customize several features on a settings panel.
+Customize features via settings panel where it makes sense.
 
-Native and exclusively Dark mode focused.
+Native, dark mode only.
 
 ---
 
 # Knowledge base layout (read this first)
 
-Project knowledge is split across three in-repo, version-controlled files:
+Project knowledge split across three in-repo, version-controlled files:
 
-- **`CLAUDE.md`** (this file) — always-loaded durable context: project rules, architecture map, gotchas, the diagnostics mechanism, and standing decisions. Keep it lean.
-- **`DEVLOG.md`** — the detailed, dated implementation history (how each feature was built: class/method/regex names, verification notes). **Read it on demand**
-  when you need the blow-by-blow on a specific feature; do not load it for every task.
-- **`TODO.md`** — forward-looking candidate features (not started until explicitly
-  discussed and planned).
+- **`CLAUDE.md`** (this file) — always-loaded durable context: project rules, architecture map, gotchas, diagnostics mechanism, standing decisions. Keep lean.
+- **`DEVLOG.md`** — detailed dated implementation history (class/method/regex names, verification notes per feature). **Read on demand**
+  for blow-by-blow on specific feature; skip otherwise.
+- **`TODO.md`** — forward-looking candidate features (not started till discussed +
+  planned).
 
-**RULE: Never create external memory files** (e.g. `~/.claude/.../memory/`, `MEMORY.md`). All durable project knowledge stays in-repo — in this file or `DEVLOG.md`. When a decision is made, add a dated entry to `DEVLOG.md`; if it changes a standing rule/decision, also update the relevant section here.
+**RULE: Never create external memory files** (e.g. `~/.claude/.../memory/`, `MEMORY.md`). All durable project knowledge stays in-repo — this file or `DEVLOG.md`. Decision made → add dated entry to `DEVLOG.md`; changes standing rule/decision → also update relevant section here.
 
 ---
 
 # Git workflow
 
 - **Never create branches in this project.** Work directly on `main`.
-- **Auto-commit to `main` once the full pipeline is green.** After parse check → tests → build EXE all pass (per the "order of operations" rule below), commit the change with a concise message describing what changed and why. Do not commit a red/broken state — fix first, or tell the user the change wasn't committed.
-- **Never push.** Do not run `git push` — the user always pushes to the remote manually.
+- **Auto-commit to `main` once full pipeline green.** After parse check → tests → build EXE all pass (per "order of operations" rule below), commit with concise message on what changed + why. Don't commit red/broken state — fix first, or tell user change wasn't committed.
+- **Never push.** No `git push` — user pushes to remote manually.
 
 ---
 
 # Rust (gdext) lib
 
-At any moment, it could be evaluated using rust as background library for the features here. This IDE project would be responsible to build and provide the rust layer, and sharing with other godot projects the minimal required for just accessing the lib, not modify that, since this would be the IDE project responsibility.
-This alternative, however, is not recommended, since the intial idea is expanding gdscript only using native gdscript, then, no extra work like DLLs would need to be handled. But in case the rust usage becames a very strong alternative against gdscript considering all features below, then, in this case we could evaluate its adoption from the beginning. Otherwise, use gdscript only but keeping notes of how that could be using a rust layer. 
+Could evaluate rust as background lib for features here, at any point. This IDE project would build + provide rust layer, share minimal required access with other godot projects (not modify) — IDE project's responsibility.
+Not recommended though: initial idea = expand gdscript only, native gdscript, no extra DLL work. If rust usage becomes strong alternative vs gdscript across all features below, evaluate adoption from start. Otherwise gdscript only — keep notes on how rust layer would work.
 
 ---
 
 # Project rules — read and apply before any GDScript / Godot work
 
 ## GDScript Typing
-Every variable must end up with a concrete, non-`Variant` type. `:=` (inference) is fine when the right-hand side has a known type; never use `:=` on a `Variant`-returning expression — it silently infers `Variant`. Use explicit `var x: T = expr` there instead.
+Every variable must end up with concrete, non-`Variant` type. `:=` (inference) fine when right-hand side has known type; never use `:=` on a `Variant`-returning expression — it silently infers `Variant`. Use explicit `var x: T = expr` instead.
 
 - OK: `var count := 0`, `var size := get_size()` (returns `int`), `var x: int = 0`
 - ERROR: `var data := cfg.get("k")` (returns `Variant`) → `var data: int = cfg.get("k")`
@@ -71,18 +71,18 @@ Input.is_action_just_pressed("move_left")
 Input.is_action_just_pressed(InputActions.MOVE_LEFT)
 ```
 
-Signals are stricter: reference them **directly** (`pressed.connect(cb)`, `pressed.emit()`) — never by name, not even as a `StringName`.
+Signals stricter: reference them **directly** (`pressed.connect(cb)`, `pressed.emit()`) — never by name, not even as a `StringName`.
 
 ## SRP decoupling rule
-Follow the Single Responsibility Principle (SRP) to keep everything as decoupled as possible on all layers. No monolith classes or files. Follow data-oriented design when it makes sense.
+Follow Single Responsibility Principle (SRP) — keep everything as decoupled as possible, all layers. No monolith classes or files. Data-oriented design where it makes sense.
 
-**Why:** The user considers this a fundamental, non-negotiable project rule.
-Monolithic classes violate this by accumulating responsibilities and creating tight coupling.
+**Why:** User considers this fundamental, non-negotiable project rule.
+Monolithic classes violate this by accumulating responsibilities, creating tight coupling.
 
-**How to apply:** Every class should have one focused responsibility. Prefer composition (small objects held by a coordinator) over monolithic god-objects. Classes should work decoupled from each other — communicate through data/signals, not direct method calls where possible. Follow data-oriented patterns (separate data from logic, process arrays of data) when it makes sense. Applies to GDScript, Rust, and any other layer. Never append new concerns to an existing class — create a new focused class instead.
+**How to apply:** Every class = one focused responsibility. Prefer composition (small objects held by coordinator) over monolithic god-objects. Classes work decoupled from each other — communicate through data/signals, not direct method calls where possible. Follow data-oriented patterns (separate data from logic, process arrays of data) where it makes sense. Applies to GDScript, Rust, any other layer. Never append new concern to existing class — create new focused class instead.
 
 ## Pre-build UI in scene files, not runtime from scripts
-For easier UI visualization and customization, whenever it makes sense, build UI scenes and refer to nodes using Godot unique access (the `%` mark), not scene-tree node paths.
+For easier UI visualization + customization, whenever it makes sense, build UI scenes and ref nodes using Godot unique access (the `%` mark), not scene-tree node paths.
 
 ---
 
@@ -96,75 +96,78 @@ C:\Users\User\Documents\Godot\exe\Godot_v4.6.1-stable_win64.exe --headless --edi
 
 **GOTCHA: `--editor --quit` can exit 0 _with_ script parse errors — check **stderr**, not just the exit code.** (See more headless gotchas below.)
 
-The parse check is necessary but **not sufficient** — pair it with the test suite (below). A change is not done until both are clean.
+Parse check necessary but **not sufficient** — pair with test suite (below). Change not done until both clean.
 
 ---
 
 # Build the Windows EXE after changes — RULE: always, as the final step
 
-This project is AI-driven; the user rarely opens the Godot editor and revision-tests against the built executable. **ALWAYS rebuild the EXE as the last step of any change that touches app code/scenes/resources, so the user can just reopen the app** and see the latest result — they should never have to build it themselves or open Godot.
+Project is AI-driven; user rarely opens Godot editor and revision-tests against built executable. **ALWAYS rebuild the EXE as last step of any change touching app code/scenes/resources, so user can just reopen the app** and see latest result — they should never have to build it themselves or open Godot.
 
 ```powershell
 build_exe.ps1            # release -> build\godot-ide.exe (single file, PCK embedded)
 build_exe.ps1 -Debug     # debug build (keeps console/stderr)
 ```
 
-Order of operations for every change: **parse check → tests → build EXE.** Only build once parse + tests are green; if either failed, fix first — don't ship a broken build, and tell the user it wasn't built. Conversely, don't *skip* the build when they're green. Skip the build entirely only for changes that can't affect the running app (e.g. edits to `*.md`, `tests/`, or this file). Report the build result (path + size) so the user knows a fresh EXE is waiting.
+Order of operations for every change: **parse check → tests → build EXE.** Only build once parse + tests green; if either fails, fix first — don't ship broken build, tell user it wasn't built. Don't *skip* the build when green either. Skip build entirely only for changes that can't affect running app (e.g. edits to `*.md`, `tests/`, or this file). Report build result (path + size) so user knows fresh EXE waiting.
 
-Config lives in `export_presets.cfg` (committed). Output `build/` is git-ignored. The build adds negligible tokens (one command, a few output lines). **One-time prereq** (already satisfied): the `4.6.1.stable` export templates at `%APPDATA%\Godot\export_templates\4.6.1.stable\` (Godot → Editor → Manage Export Templates) — otherwise export fails with an explicit "No export template found" error.
+Config lives in `export_presets.cfg` (committed). Output `build/` git-ignored. Build adds negligible tokens (one command, few output lines). **One-time prereq** (already satisfied): the `4.6.1.stable` export templates at `%APPDATA%\Godot\export_templates\4.6.1.stable\` (Godot → Editor → Manage Export Templates) — otherwise export fails with explicit "No export template found" error.
 
 ---
 
 # Testing (in-repo runner) — RULE: run after every change
 
-**Framework: our own** ~2-file runner under `tests/framework/` (no third-party dependency — fits the pure-GDScript ethos; chosen over GdUnit4/GUT, see standing decisions). It discovers `tests/**/*_test.gd`, runs each suite, prints a summary, and exits 0 (all pass) / 1 (any failure or none found).
+**Framework: our own** ~2-file runner under `tests/framework/` (no third-party dependency — fits pure-GDScript ethos; chosen over GdUnit4/GUT, see standing decisions). Discovers `tests/**/*_test.gd`, runs each suite, prints summary, exits 0 (all pass) / 1 (any failure or none found).
 
 **Layout & convention (unify all tests here — no other pattern):**
-- Suites live in `tests/unit/` (reserve `tests/e2e/` for future UI/scene tests).
-- One suite per source file: `tests/unit/<source>_test.gd`, headed `extends "res://tests/framework/test_case.gd"` (extend **by path**, NOT a `class_name` — so a fresh checkout needs no editor pass for the framework itself).
-- Test methods are named `test_<behavior>()`; override `before()/after()/before_test()/after_test()` for setup/teardown.
+- Suites live in `tests/unit/`; `tests/e2e/` holds multi-controller/real-dispatcher integration suites
+  (e.g. driving `CodeEditorView._gui_input` with a synthetic `InputEventKey`, or wiring two+ controllers
+  onto one view) — reach for it when a single `_try_*`/pure-helper call can't exercise the real
+  precedence between features.
+- One suite per source file: `tests/unit/<source>_test.gd`, headed `extends "res://tests/framework/test_case.gd"` (extend **by path**, NOT a `class_name` — so fresh checkout needs no editor pass for framework itself).
+- Test methods named `test_<behavior>()`; override `before()/after()/before_test()/after_test()` for setup/teardown.
 - Assertions are flat methods on the base (record into `_failures`, never abort): `assert_true/false`, `assert_eq/ne` (deep-compares arrays — a `Packed*`/typed array equals a matching literal), `assert_lt/gt`, `assert_null/not_null`, `assert_contains` (string⊃substring), `assert_has`/`assert_has_all` (container membership), `assert_size`, `assert_empty/not_empty`, `fail(msg)`.
-- Tests that touch disk inject a temp path (e.g. `SessionStore.new("user://…test.cfg")`) and clean up in `after_test()` — never write into the project tree or the real `user://session.cfg`.
-- **Bases** (extend the closest fit): `test_case` (plain) · `settings_test_case` (isolates the `Settings` autoload onto a temp config) · `node_test_case` (+ `_mount(node)` into the tree so `_ready` runs) · `temp_dir_test_case` (a throwaway `.gd` tree on disk).
-- **Async/e2e:** a test may be a coroutine — the runner `await`s it. Use `await _await_frames(n)` for deferred (`call_deferred`/`text_changed`) work and `await _await_until(predicate, ms)` for threaded/subprocess work (e.g. `GdScriptChecker`). Real completion options only populate after a genuine `request_code_completion(true)` trigger (see `completion_e2e_test`), not bare `apply()`+`update_code_completion_options()`.
+- Tests that touch disk inject a temp path (e.g. `SessionStore.new("user://…test.cfg")`) and clean up in `after_test()` — never write into project tree or real `user://session.cfg`.
+- **Bases** (extend closest fit): `test_case` (plain) · `settings_test_case` (isolates `Settings` autoload onto temp config) · `node_test_case` (+ `_mount(node)` into tree so `_ready` runs) · `temp_dir_test_case` (throwaway `.gd` tree on disk). **If a suite overrides `before_test()`/`after_test()`, it MUST call `super.before_test()`/`super.after_test()`** (first thing, per each base's own doc comment) — skipping it silently leaves `Settings` pointed at the real config instead of the isolated temp one, so a toggle read defaults to whatever the live project settings happen to hold instead of the test's expected default (bit us: a forgotten `super.before_test()` made `AUTO_TYPE_BY_VALUE` read as disabled).
+- **Async/e2e:** test may be a coroutine — runner `await`s it. Use `await _await_frames(n)` for deferred (`call_deferred`/`text_changed`) work and `await _await_until(predicate, ms)` for threaded/subprocess work (e.g. `GdScriptChecker`). Real completion options only populate after genuine `request_code_completion(true)` trigger (see `completion_e2e_test`), not bare `apply()`+`update_code_completion_options()`.
 
 **Run (the gate):**
 ```powershell
 tests\run_tests.ps1               # whole suite
 tests\run_tests.ps1 gd_linter     # only suites whose path contains "gd_linter"
 ```
-Exit codes: **0 = all pass · 1 = any failure (or no tests found).** The wrapper runs `tests/test_main.tscn` as a **scene** (`--headless --path . res://tests/test_main.tscn`) — NOT `-s` — so the project's autoloads (`Settings`) are live during tests. It sets `GODOT_BIN` if unset and forwards a filter via `-- <substr>`.
+Exit codes: **0 = all pass · 1 = any failure (or no tests found).** Wrapper runs `tests/test_main.tscn` as **scene** (`--headless --path . res://tests/test_main.tscn`) — NOT `-s` — so project's autoloads (`Settings`) are live during tests. Sets `GODOT_BIN` if unset, forwards filter via `-- <substr>`.
 
-**THE RULE — after ANY change:** run the fast unit suite **plus** any tests covering the area you touched; run the **full** suite (`tests\run_tests.ps1`) before declaring a feature done. A change is not complete until its tests pass.
+**THE RULE — after ANY change:** run fast unit suite **plus** any tests covering area you touched; run **full** suite (`tests\run_tests.ps1`) before declaring feature done. Change not complete until tests pass.
 
 **ALWAYS add tests with the change — non-negotiable:**
-- **New feature →** add (or extend) its `<source>_test.gd` suite covering the new behaviour. A feature without tests is not done.
-- **Bug fix →** first add a **regression test** that reproduces the bug (it should fail against the old code), then make it pass with the fix. Name it for the scenario so the bug can't silently come back.
+- **New feature →** add (or extend) its `<source>_test.gd` suite covering new behaviour. Feature without tests is not done.
+- **Bug fix →** first add **regression test** that reproduces bug (should fail against old code), then make it pass with fix. Name it for scenario so bug can't silently come back.
 
-The goal is full coverage, reached incrementally — the pure-logic layer is covered;
-Settings-backed stores, controllers, and UI/e2e are the remaining backfill (see `DEVLOG.md` for the blocker each needs).
+Goal is full coverage, reached incrementally — pure-logic layer covered;
+Settings-backed stores, controllers, and UI/e2e are remaining backfill (see `DEVLOG.md` for blocker each needs).
 
-**GOTCHA:** the runner framework needs no class cache, but a test that references a project `class_name` (e.g. `SpacingFormatter`) does — like the app itself. On a fresh checkout / after adding a new `class_name`, run `--editor --quit` once to refresh `.godot/global_script_class_cache.cfg`, else those suites fail to load. A scene whose root script fails to parse **hangs** (never quits) — keep the runner parse-clean.
+**GOTCHA:** runner framework needs no class cache, but test referencing project `class_name` (e.g. `SpacingFormatter`) does — like app itself. Fresh checkout / after adding new `class_name`, run `--editor --quit` once to refresh `.godot/global_script_class_cache.cfg`, else those suites fail to load. Scene whose root script fails to parse **hangs** (never quits) — keep runner parse-clean.
 
-**GOTCHA (runner limit):** a GDScript runtime error inside a test (e.g. a null method call) isn't catchable — it aborts the test method, so write **assertion-driven** tests and avoid unguarded ops that hard-error. The runner counts assertions and **fails any test that ran zero** (catches early-abort/empty tests), but a crash *after* the first assert can still slip through — so also scan stderr for `SCRIPT ERROR` when running. Node-based tests must mount via `node_test_case._mount` (attaches to the runner, not the busy Window root).
+**GOTCHA (runner limit):** GDScript runtime error inside test (e.g. null method call) isn't catchable — aborts test method, so write **assertion-driven** tests and avoid unguarded ops that hard-error. Runner counts assertions and **fails any test that ran zero** (catches early-abort/empty tests), but crash *after* first assert can still slip through — so also scan stderr for `SCRIPT ERROR` when running. Node-based tests must mount via `node_test_case._mount` (attaches to runner, not busy Window root).
 
 ---
 
 # Architecture map (current)
 
-Standalone Godot 4.6 app; **pure GDScript**; code intelligence is our **own in-process introspection engine** (no LSP — see standing decisions). SRP-decoupled: downward calls, upward signals; controllers never call each other — `main/editor_shell.gd` is the only coordinator.
+Standalone Godot 4.6 app; **pure GDScript**; code intelligence is our **own in-process introspection engine** (no LSP — see standing decisions). SRP-decoupled: downward calls, upward signals; controllers never call each other — `main/editor_shell.gd` is only coordinator.
 
 - `core/` — `Settings` autoload (ConfigFile) + key constants; shortcut system (`ShortcutActions`/`ShortcutDefaults`/`ShortcutRegistry`); `SessionStore`; `SyntaxColorStore`; per-path file-tree stores (`HiddenPathsStore`, `FolderColorStore`, `FileIconStore` = per-file emoji icon, `TabLabelModeStore` = per-file tab label mode); `DebugLog`. 
 - `theme/` — `ThemeProvider` (Rider/Darcula-inspired dark palette), `GdScriptHighlighterFactory`, `SyntaxColors` resolver, `diagnostic_icons`.
 - `documents/` — `EditorDocument` (data), `DocumentStore` (open-set source of truth), `DocumentSaver` (file write).
-- `intel/` — the completion/intel engine (all runtime introspection, synchronous, no editor): `ClassDbIndex`, `BuiltinTypeMembers`, `ProjectClassIndex`, `DocumentScanner`, `TypeResolver`, `CompletionEngine` (orchestrator; also `native_symbol_at` → the engine-doc target for F12/hover), `CompletionItem` (+ mapper), `variant_type_names`, the engine-docs model (`doc_xml_source` parses the bundled Godot doc XML into `class_doc_page` / `class_member_doc`), and trait parsing (`trait_block` / `trait_block_parser` / `trait_index`).
-- `features/` — controllers (Nodes) + pure helpers: completion, auto-save, auto-type, auto-format/spacing, find/search, diagnostics (`gdscript_checker`, `diagnostic_parser`, `gd_linter`, `shadow_lint`, `member_collision` = same-class duplicate-member error, `diagnostics_controller`, `quick_fix` / `signal_call_fix`, `trait_collision`, `project_diagnostics_runner`), traits (`trait_mirror` / `trait_sync` / `trait_controller`), sugar (`match_fill`, `dict_key_fill` = intelligent enum-keyed Dictionary entry, `new_line_sugar` (incl. typed `ret` → `return <default>`), `enum_strenum_convert`, `var_value_sugar` + `vector_literal_sugar`, string-enum, `override_method_source` = virtual-method override stubs, `postfix_template` = `expr.if`→`if expr:` postfix completion, return-type forcing: `return_type_sugar` / `return_defaults` / `return_inserter` / `return_type_catalog` + customizable picker layout `return_type_layout` / `return_type_layout_store`), `tab_label_formatter` = composes a tab title from a file's emoji icon + per-file label mode (icon/name/both/icon+initials), `editor_group_tree`, engine-doc rendering (`doc_markup` = Godot doc-markup→RichTextLabel BBCode, `doc_page_render` → doc-tab BBCode, `symbol_card` → engine-symbol hover BBCode, `local_symbol_card` → hover type card for a local var/const/parameter or project member, `signature_label` → parameter-hint BBCode), doc-comment rich-text (`doc_comment_markup` / `doc_comment_segment`, rendered by `ui/doc_comment_renderer`).
-- `ui/` — `CodeEditorView` (a `CodeEdit` per doc) + its draw-only overlays (`doc_comment_renderer`, `inlay_hint_renderer` = end-of-line `: Type` on inferred decls, `ctrl_link_overlay` = Ctrl-hover go-to-def underline); `DocPageView` (read-only rich-text doc tab), `SettingsView` (interactive Settings/shortcuts tab, hosted like a doc-page tab under the synthetic `godot-settings://Settings` path — `Ctrl+,` opens/focuses it as a tab, not a popup), `EditorGroup` (split-panel leaf), `TabStrip` (opt-in in-strip reorder via `set_reorderable`), `ProjectFileTree`, `StatusBar`; panels (`find_bar`, `search_panel`, `problems_panel`, `docs_overlay`, `strenum_panel` = hideable strenum-files dock, `signature_help` = floating parameter hint); dialogs (`PopupWindow` base + rename / file-name / color-picker / icon-picker = emoji palette + paste field / return-type-list editor, the latter's `Tree` backed by the drag-and-drop `ReturnTypeTree` subclass); context menus (tab = pin/close + per-file emoji icon + "Tab Label" mode submenu / file / editor / quick-fix / return-type picker).
-- `main/` — `editor_shell.gd` / `.tscn`: the thin coordinator (`run/main_scene`).
+- `intel/` — completion/intel engine (all runtime introspection, synchronous, no editor): `ClassDbIndex`, `BuiltinTypeMembers`, `ProjectClassIndex`, `DocumentScanner`, `TypeResolver`, `CompletionEngine` (orchestrator; also `native_symbol_at` → engine-doc target for F12/hover), `CompletionItem` (+ mapper), `variant_type_names`, engine-docs model (`doc_xml_source` parses bundled Godot doc XML into `class_doc_page` / `class_member_doc`), trait parsing (`trait_block` / `trait_block_parser` / `trait_index`).
+- `features/` — controllers (Nodes) + pure helpers: completion, auto-save, auto-type, auto-format/spacing, find/search, diagnostics (`gdscript_checker`, `diagnostic_parser`, `gd_linter`, `shadow_lint`, `member_collision` = same-class duplicate-member error, `diagnostics_controller`, `quick_fix` / `signal_call_fix`, `trait_collision`, `project_diagnostics_runner`), traits (`trait_mirror` / `trait_sync` / `trait_controller`), sugar (`match_fill`, `dict_key_fill` = intelligent enum-keyed Dictionary entry, `new_line_sugar` (incl. typed `ret` → `return <default>`), `enum_strenum_convert`, `var_value_sugar` + `vector_literal_sugar`, string-enum, `override_method_source` = virtual-method override stubs, `postfix_template` = `expr.if`→`if expr:` postfix completion, return-type forcing: `return_type_sugar` / `return_defaults` / `return_inserter` / `return_type_catalog` + customizable picker layout `return_type_layout` / `return_type_layout_store`), `tab_label_formatter` = composes tab title from file's emoji icon + per-file label mode (icon/name/both/icon+initials), `editor_group_tree`, engine-doc rendering (`doc_markup` = Godot doc-markup→RichTextLabel BBCode, `doc_page_render` → doc-tab BBCode, `symbol_card` → engine-symbol hover BBCode, `local_symbol_card` → hover type card for local var/const/parameter or project member, `signature_label` → parameter-hint BBCode), doc-comment rich-text (`doc_comment_markup` / `doc_comment_segment`, rendered by `ui/doc_comment_renderer`).
+- `ui/` — `CodeEditorView` (a `CodeEdit` per doc) + its draw-only overlays (`doc_comment_renderer`, `inlay_hint_renderer` = end-of-line `: Type` on inferred decls, `ctrl_link_overlay` = Ctrl-hover go-to-def underline); `DocPageView` (read-only rich-text doc tab), `SettingsView` (interactive Settings/shortcuts tab, hosted like a doc-page tab under synthetic `godot-settings://Settings` path — `Ctrl+,` opens/focuses it as a tab, not a popup), `EditorGroup` (split-panel leaf), `TabStrip` (opt-in in-strip reorder via `set_reorderable`), `ProjectFileTree`, `StatusBar`; panels (`find_bar`, `search_panel`, `problems_panel`, `docs_overlay`, `strenum_panel` = hideable strenum-files dock, `signature_help` = floating parameter hint); dialogs (`PopupWindow` base + rename / file-name / color-picker / icon-picker = emoji palette + paste field / return-type-list editor, latter's `Tree` backed by drag-and-drop `ReturnTypeTree` subclass); context menus (tab = pin/close + per-file emoji icon + "Tab Label" mode submenu / file / editor / quick-fix / return-type picker).
+- `main/` — `editor_shell.gd` / `.tscn`: thin coordinator (`run/main_scene`).
 
-**Code intelligence behaviour:** members resolve up the `extends` chain (user → user → … → ClassDB; `class_name` with no `extends` defaults to `RefCounted`). Source comes from **live open buffers** via a text provider, so unsaved edits complete immediately. Member access resolves the receiver as a **chain**, hop-by-hop, to the final type's members.
+**Code intelligence behaviour:** members resolve up `extends` chain (user → user → … → ClassDB; `class_name` with no `extends` defaults to `RefCounted`). Source comes from **live open buffers** via a text provider, so unsaved edits complete immediately. Member access resolves receiver as a **chain**, hop-by-hop, to final type's members.
 
-**Startup:** opens `EditorShell.DEFAULT_PROJECT_DIR` and restores the previous session (open files, active tab, per-file caret, and split layout).
+**Startup:** opens `EditorShell.DEFAULT_PROJECT_DIR` and restores previous session (open files, active tab, per-file caret, and split layout).
 
 **Default shortcuts** (all rebindable in settings): `Ctrl+S` save · `Ctrl+O` open · `Ctrl+,` settings · `Ctrl+F` find/replace · `Ctrl+Shift+F` project search · `Ctrl+Space` force completion · `F12` go-to-def · `F2` rename · `Ctrl+.` quick-fix / context action · `Ctrl+Shift+M` problems panel · `Ctrl+Shift+B` project scan · `Alt+Home` docs overlay (`Esc` closes) · `Ctrl+Shift+E` strenum panel · `Ctrl+/` (or double-tap `Ctrl`) toggle line/block comment · `Alt+Left`/`Alt+Right` navigate back/forward · `Alt+Up`/`Alt+Down` move line/selection up/down. Also: **Ctrl+click** an identifier to go to its definition (hardcoded mouse gesture, not a rebindable action — underlines on Ctrl-hover).
 
@@ -172,16 +175,16 @@ Standalone Godot 4.6 app; **pure GDScript**; code intelligence is our **own in-p
 
 # Standing decisions (the "why" — don't re-litigate)
 
-- **No LSP; our own in-process intel engine.** Requiring a separate running editor defeats a *standalone* app, and `GDScriptLanguage::complete_code` is editor-only C++, not exposed to GDScript/GDExtension. We use runtime `ClassDB` introspection instead (confirmed available in a non-editor runtime). _Reference:_ Godot 4's LSP is **raw TCP + Content-Length framing** (not WebSocket; that was Godot 3), hosted by `--editor --headless` on `127.0.0.1:6005` — we chose not to depend on it.
-- **`struct` = plain GDScript classes** (no struct keyword, no Dictionary masking). A Dictionary backend gives no value-semantics advantage (both are reference types) and adds a huge `p.x` ↔ `p[&"x"]` masking burden. A `class_name` with typed `var` fields gives `p.x` + autocomplete + type-safety natively. Masking is dropped / off the critical path.
-- **Traits = synced `#region` mixins** (NOT interfaces — they share concrete code, no conformance contract). A trait is defined as `#region @trait Name … #endregion`; **several definitions may share one file** (the chosen layout — the index keys by trait name, sync re-propagates all on save; the `(from res://path.gd)` mirror reference is file-level, so a source-jump lands on the file). Implementers carry a **read-only mirror** headed `#region @trait Name (from res://path.gd)`. Saving the definition file re-syncs every mirror project-wide. Pure GDScript (regions are comments); all magic is IDE-side. Gated by `editor/traits_enabled`.
-- **String-enums = one standalone `class_name` file each, under a `strenum/` folder at project root** (`Direction.south`, `Quality.rare` — called directly by name). Detection is **folder-based**: a `class_name` file whose path is under `<root>/strenum` is a strenum (`ProjectClassIndex._strenum_dir`); content doesn't matter. Value = `to_snake_case(Enum) + "_" + to_snake_case(member)` (leaf-prefixed, collision-safe). Because a strenum is just a normal `class_name` with `const X: StringName` members, `Quality.rare` resolves through the **generic class-member path** — "strenum-ness" only drives syntax colour, the return-type picker, argument binding/lint, and the panel. The `strenum Name: a, b` sugar is one-way and now **creates the file**: Enter removes the sugar line and the shell writes `strenum/<name>.gd` (`StringEnumExpander.expand` body), opening it in the strenum panel (below). A `StringName` value can never *be* a type, so the constraint is IDE-side only: a parameter named like a strenum (case-insensitive class-name match) — or carrying a `## @strenum param: Quality` doc-comment hint — drives call-argument **autocomplete** and a **validator lint** (`features/strenum_arg_lint.gd`) flagging a wrong-enum / non-member argument (conservative — only clear strenum references). **The strenum panel** (`ui/strenum_panel.gd`, `Ctrl+Shift+E` / F12 on a strenum) is a hideable bottom dock holding a dedicated `EditorGroup` (one editable, non-closable, reorderable tab per `strenum/*.gd`); it lives outside the split tree, so the shell's cross-group lookups (`_group_of`) and save/highlight loops (`_managed_groups`) are strenum-group-aware, and focusing it never hijacks `_active_group`. The **inner-class container form** (`Enums.Quality.Rare`) was **removed** — don't reintroduce it; old projects using it must convert manually. See `DEVLOG.md` 2026-06-22.
-- **Engine docs = bundled Godot doc XML (full prose), rich-text tabs.** F12 on an engine symbol with no project source (engine class, **builtin type** `String`/`Vector2`, or a global `print`/`sin`) opens a read-only **rich-text** documentation tab (`DocPageView`, BBCode); hovering shows a prose card (`SymbolCard`). The runtime binary carries **no doc prose** (confirmed: `--doctool` exports empty `<description>`s) and ClassDB has **no builtin/Variant or global** entries — so the docs are the authored XML from the Godot source repo (`4.6.1-stable`), bundled flat under `res://docs/classes/` (~1058 files, packed via `export_presets.cfg` `include_filter`). `DocXmlSource` parses one class on demand; `native_symbol_at` resolves to the **declaring** class and covers builtins/globals. To refresh for a new Godot version: blobless sparse-clone the repo's `doc/classes` + `modules/*/doc_classes` at the tag, flatten in. See `DEVLOG.md` 2026-06-20 (v2). _(v1 was ClassDB-only/structure-only — superseded; don't reintroduce.)_
-- **Functions are forced to an explicit return type** (gated by `editor/force_return_type`, default on): the `f` sugar emits `-> void` and a hand-typed `func ...():` header gains `-> void` on Enter (`ReturnTypeSugar` + `_try_add_return_type`). Right-clicking the return-type token overrides the whole context menu with a **types-only** picker (`ReturnTypeMenu`, list from `ReturnTypeCatalog`: void → builtins minus `Variant` → file enums → project classes → strenums); a pick swaps `-> Type` and seeds a `return <default>` (`ReturnDefaults` / `ReturnInserter`) when the body has none. A picked **strenum maps to the `StringName` type** (a strenum can't be a real type — same IDE-side-only constraint as the strenum decision above). The picker list is **user-customizable** (Settings → "Customize return-type list…"): a persisted *layout* (`ReturnTypeLayout` + `ReturnTypeLayoutStore`, JSON in Settings) reorders entries and gathers types into named **groups** (rendered as submenus); category placeholders (`@enums`/`@classes`/`@strenums`) expand to live items. Default layout = the old flat order, so behaviour is unchanged until customized. The editor (`ReturnTypeListDialog`) supports **drag-and-drop** via a `Tree` subclass (`ReturnTypeTree`): drag one or more selected rows to reorder, drop onto a group to gather them in, drop onto a bare leaf to wrap both into a new group; a group row's tooltip lists its contents without expanding it. `ReturnTypeLayout.move_leaves`/`move_group` are the pure ops behind every drop (value-based re-location, not index-shift arithmetic — tokens are unique). See `DEVLOG.md` 2026-06-21.
+- **No LSP; our own in-process intel engine.** Requiring a separate running editor defeats a *standalone* app, and `GDScriptLanguage::complete_code` is editor-only C++, not exposed to GDScript/GDExtension. Use runtime `ClassDB` introspection instead (confirmed available in a non-editor runtime). _Reference:_ Godot 4's LSP is **raw TCP + Content-Length framing** (not WebSocket; that was Godot 3), hosted by `--editor --headless` on `127.0.0.1:6005` — chose not to depend on it.
+- **`struct` = plain GDScript classes** (no struct keyword, no Dictionary masking). A Dictionary backend gives no value-semantics advantage (both are reference types) and adds a huge `p.x` ↔ `p[&"x"]` masking burden. A `class_name` with typed `var` fields gives `p.x` + autocomplete + type-safety natively. Masking is dropped / off critical path.
+- **Traits = synced `#region` mixins** (NOT interfaces — they share concrete code, no conformance contract). A trait is defined as `#region @trait Name … #endregion`; **several definitions may share one file** (chosen layout — index keys by trait name, sync re-propagates all on save; `(from res://path.gd)` mirror reference is file-level, so a source-jump lands on the file). Implementers carry a **read-only mirror** headed `#region @trait Name (from res://path.gd)`. Saving definition file re-syncs every mirror project-wide. Pure GDScript (regions are comments); all magic is IDE-side. Gated by `editor/traits_enabled`.
+- **String-enums = one standalone `class_name` file each, under a `strenum/` folder at project root** (`Direction.south`, `Quality.rare` — called directly by name). Detection is **folder-based**: a `class_name` file whose path is under `<root>/strenum` is a strenum (`ProjectClassIndex._strenum_dir`); content doesn't matter. Value = `to_snake_case(Enum) + "_" + to_snake_case(member)` (leaf-prefixed, collision-safe). Because a strenum is just a normal `class_name` with `const X: StringName` members, `Quality.rare` resolves through the **generic class-member path** — "strenum-ness" only drives syntax colour, return-type picker, argument binding/lint, and panel. The `strenum Name: a, b` sugar is one-way and now **creates the file**: Enter removes the sugar line and shell writes `strenum/<name>.gd` (`StringEnumExpander.expand` body), opening it in strenum panel (below). A `StringName` value can never *be* a type, so constraint is IDE-side only: a parameter named like a strenum (case-insensitive class-name match) — or carrying a `## @strenum param: Quality` doc-comment hint — drives call-argument **autocomplete** and a **validator lint** (`features/strenum_arg_lint.gd`) flagging a wrong-enum / non-member argument (conservative — only clear strenum references). **The strenum panel** (`ui/strenum_panel.gd`, `Ctrl+Shift+E` / F12 on a strenum) is a hideable bottom dock holding a dedicated `EditorGroup` (one editable, non-closable, reorderable tab per `strenum/*.gd`); it lives outside the split tree, so shell's cross-group lookups (`_group_of`) and save/highlight loops (`_managed_groups`) are strenum-group-aware, and focusing it never hijacks `_active_group`. The **inner-class container form** (`Enums.Quality.Rare`) was **removed** — don't reintroduce it; old projects using it must convert manually. See `DEVLOG.md` 2026-06-22.
+- **Engine docs = bundled Godot doc XML (full prose), rich-text tabs.** F12 on an engine symbol with no project source (engine class, **builtin type** `String`/`Vector2`, or a global `print`/`sin`) opens a read-only **rich-text** documentation tab (`DocPageView`, BBCode); hovering shows a prose card (`SymbolCard`). Runtime binary carries **no doc prose** (confirmed: `--doctool` exports empty `<description>`s) and ClassDB has **no builtin/Variant or global** entries — so docs are the authored XML from the Godot source repo (`4.6.1-stable`), bundled flat under `res://docs/classes/` (~1058 files, packed via `export_presets.cfg` `include_filter`). `DocXmlSource` parses one class on demand; `native_symbol_at` resolves to the **declaring** class and covers builtins/globals. To refresh for a new Godot version: blobless sparse-clone the repo's `doc/classes` + `modules/*/doc_classes` at the tag, flatten in. See `DEVLOG.md` 2026-06-20 (v2). _(v1 was ClassDB-only/structure-only — superseded; don't reintroduce.)_
+- **Functions are forced to an explicit return type** (gated by `editor/force_return_type`, default on): the `f` sugar emits `-> void` and a hand-typed `func ...():` header gains `-> void` on Enter (`ReturnTypeSugar` + `_try_add_return_type`). Right-clicking the return-type token overrides the whole context menu with a **types-only** picker (`ReturnTypeMenu`, list from `ReturnTypeCatalog`: void → builtins minus `Variant` → file enums → project classes → strenums); a pick swaps `-> Type` and seeds a `return <default>` (`ReturnDefaults` / `ReturnInserter`) when body has none. A picked **strenum maps to the `StringName` type** (a strenum can't be a real type — same IDE-side-only constraint as strenum decision above). Picker list is **user-customizable** (Settings → "Customize return-type list…"): a persisted *layout* (`ReturnTypeLayout` + `ReturnTypeLayoutStore`, JSON in Settings) reorders entries and gathers types into named **groups** (rendered as submenus); category placeholders (`@enums`/`@classes`/`@strenums`) expand to live items. Default layout = old flat order, so behaviour is unchanged until customized. Editor (`ReturnTypeListDialog`) supports **drag-and-drop** via a `Tree` subclass (`ReturnTypeTree`): drag one or more selected rows to reorder, drop onto a group to gather them in, drop onto a bare leaf to wrap both into a new group; a group row's tooltip lists its contents without expanding it. `ReturnTypeLayout.move_leaves`/`move_group` are the pure ops behind every drop (value-based re-location, not index-shift arithmetic — tokens are unique). See `DEVLOG.md` 2026-06-21.
 - **Rust (gdext) deferred.** GDScript-only unless a feature makes a Rust layer a strong necessity; keep notes on how a Rust layer *would* work meanwhile.
-- **Typing transforms rejected as unsafe** (don't rebuild without a new trigger key): `=`→`+` and `8`→`*` (collide with assignment / the digit 8), and `1`→`!` (a bare `1` is valid wherever unary `!` fits). Only the safe input-shifting subset ships (`7`→`&&`, `\`→`||`, default off).
-- **Call-site parameter-name inlay hints rejected** (don't rebuild without a new rendering mechanism): positional `paramName:` hints need the editor to reserve horizontal space so text reflows; `CodeEdit` has no inlay API and our overlays are draw-only, so a mid-line hint paints *over* the argument text. Signature help already shows param names while the caret is inside the call. See `DEVLOG.md` 2026-06-22.
-- **Testing = our own in-repo runner** (`tests/framework/`), chosen over GdUnit4 and GUT — don't re-litigate. We trialled GdUnit4 first; for a pure-logic suite it was heavyweight (a large vendored addon against the project's no-deps ethos) and fought Godot 4.6 (its `runtest.cmd` passes `--remote-debug tcp://127.0.0.1:0` — port 0 is rejected — and v6 refuses headless without `--ignoreHeadlessMode`, and a missing class cache hard-failed discovery). A ~2-file runner covers everything we test with zero dependency. Tests run as a **scene**, so the `Settings` autoload is live (sidesteps the `--script`-no-autoloads trap). Revisit only if UI/e2e needs outgrow a hand-rolled harness (input simulation, mocking) — then reassess a framework. See the Testing section above.
+- **Typing transforms rejected as unsafe** (don't rebuild without a new trigger key): `=`→`+` and `8`→`*` (collide with assignment / the digit 8), and `1`→`!` (a bare `1` is valid wherever unary `!` fits). Only safe input-shifting subset ships (`7`→`&&`, `\`→`||`, default off).
+- **Call-site parameter-name inlay hints rejected** (don't rebuild without a new rendering mechanism): positional `paramName:` hints need editor to reserve horizontal space so text reflows; `CodeEdit` has no inlay API and our overlays are draw-only, so a mid-line hint paints *over* argument text. Signature help already shows param names while caret is inside call. See `DEVLOG.md` 2026-06-22.
+- **Testing = our own in-repo runner** (`tests/framework/`), chosen over GdUnit4 and GUT — don't re-litigate. We trialled GdUnit4 first; for a pure-logic suite it was heavyweight (a large vendored addon against project's no-deps ethos) and fought Godot 4.6 (its `runtest.cmd` passes `--remote-debug tcp://127.0.0.1:0` — port 0 is rejected — and v6 refuses headless without `--ignoreHeadlessMode`, and a missing class cache hard-failed discovery). A ~2-file runner covers everything we test with zero dependency. Tests run as a **scene**, so `Settings` autoload is live (sidesteps the `--script`-no-autoloads trap). Revisit only if UI/e2e needs outgrow a hand-rolled harness (input simulation, mocking) — then reassess a framework. See Testing section above.
 
 ---
 
@@ -190,7 +193,7 @@ Standalone Godot 4.6 app; **pure GDScript**; code intelligence is our **own in-p
 **Validation / headless**
 - `--editor --quit` can exit 0 *with* parse errors — check **stderr**, not just the exit code.
 - After adding a new `class_name`, run `--editor --quit` once to refresh `.godot/global_script_class_cache.cfg`, else game runs (and any `*_test.gd` that references that class) fail to find it.
-- Run tests via `tests\run_tests.ps1` (the in-repo runner; see the Testing section). It runs `tests/test_main.tscn` as a **scene** so autoloads are live; exit 0 = pass, 1 = failure/none-found.
+- Run tests via `tests\run_tests.ps1` (the in-repo runner; see Testing section). It runs `tests/test_main.tscn` as a **scene** so autoloads are live; exit 0 = pass, 1 = failure/none-found.
 - `--script` runs do NOT register autoload globals (`Settings`) — any class referencing an autoload fails to compile there. Verify autoload-dependent code via a normal scene run (`exe --path <proj> res://scene.tscn`), not `--script`.
 - A headless run that "hangs" is usually a scene whose root **script failed to load** → `_ready` never runs → nothing calls `quit()`. Suspect a parse error (check stderr) before suspecting deadlock.
 - Verify rendering by snapshotting a real frame: `get_viewport().get_texture().get_image().save_png(...)`.
@@ -214,6 +217,12 @@ Standalone Godot 4.6 app; **pure GDScript**; code intelligence is our **own in-p
   synchronous. Script `_gui_input` runs **before** CodeEdit's native handler.
 - CodeEdit emits `text_changed` **deferred** (end of frame) — a synchronous test
   reads stale text; await a frame after a keypress.
+- CodeEdit's `caret_changed` (and so `CodeEditorView.line_left`) does **not** fire synchronously
+  from a scripted `set_caret_line`/`set_caret_column` — confirmed empirically (headless probe) to
+  land on the **next** `process_frame`. A test driving a real caret move needs `await
+  _await_frames(1)` (or more) before a `line_left`-connected listener has run; calling a controller's
+  `on_line_left`/handler directly (bypassing the signal) is still the simpler default when only that
+  one handler's logic is under test.
 - **Register `#` as a comment delimiter** (`add_comment_delimiter("#", "")` in
   `CodeEditorView._configure`). The syntax highlighter only *colours* comments; it does
   NOT feed CodeEdit's own region tracking. Without the delimiter, quotes/apostrophes

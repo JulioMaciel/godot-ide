@@ -414,6 +414,7 @@ func _setup_intel() -> void:
 	_engine.set_project(DEFAULT_PROJECT_DIR)
 	_completion = CompletionController.new(_engine)
 	_auto_type = AutoTypeController.new(_engine)
+	_auto_type.rewrite_applied.connect(_on_auto_type_rewrite_applied)
 	_signature_help = SignatureHelp.new()
 	add_child(_signature_help)
 
@@ -800,7 +801,8 @@ func _create_view(doc: EditorDocument, group: EditorGroup) -> CodeEditorView:
 	view.caret_moved.connect(_on_view_caret_moved)
 	view.completion_requested.connect(_completion.on_completion_requested.bind(view))
 	view.line_left.connect(_auto_type.on_line_left)
-	# Validate AFTER auto-type so the diagnostics pass sees the line's final (possibly auto-typed) text.
+	# Auto-type's rewrite is deferred (view-lifetime safety), so this validate sees pre-rewrite text;
+	# `_on_auto_type_rewrite_applied` re-validates once the deferred rewrite actually lands.
 	view.line_left.connect(_on_view_line_left)
 	view.text_edited.connect(_auto_save.request)
 	view.text_edited.connect(_auto_format.request)
@@ -912,6 +914,12 @@ func _on_view_line_left(view: CodeEditorView, _line_index: int) -> void:
 	if view.document == null or not _unvalidated.get(view.document.path, false):
 		return
 	_validate_doc(view.document)
+
+## Auto-type's rewrite lands one frame after `line_left` (deferred — see AutoTypeController — to
+## survive a since-freed view), so `_on_view_line_left` above has already validated the pre-rewrite
+## text. Re-validate now so diagnostics reflect the auto-typed line, not the stale one.
+func _on_auto_type_rewrite_applied(doc: EditorDocument) -> void:
+	_validate_doc(doc)
 
 ## Saves the settled doc (so the subprocess compiler check reads the latest text), then runs the
 ## compiler check + in-process lint and clears its pending-edit flag.

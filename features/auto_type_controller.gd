@@ -6,6 +6,10 @@ extends RefCounted
 ## Toggle: `editor/auto_type_by_value` (default on). Only rewrites when the type can be
 ## confidently inferred; ambiguous expressions are left untouched.
 
+## Fires once the deferred rewrite actually lands, so callers can re-validate against the final
+## (possibly auto-typed) text — `apply_explicit_type` suppresses `text_edited` for this rewrite.
+signal rewrite_applied(doc: EditorDocument)
+
 var _engine: CompletionEngine
 
 func _init(engine: CompletionEngine) -> void:
@@ -31,3 +35,5 @@ func _rewrite(view_id: int, line_index: int) -> void:
 	if not rewritten.is_empty() and rewritten != line_text:
 		DebugLog.line("[auto-type] %s" % rewritten.strip_edges())
 		view.apply_explicit_type(line_index, rewritten)
+		if view.document != null:
+			rewrite_applied.emit(view.document)

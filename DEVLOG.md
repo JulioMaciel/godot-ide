@@ -2901,3 +2901,70 @@ character-by-character pass instead of two sequential global replaces.
 Tests: `tests/unit/code_sample_highlighter_test.gd` — keyword/string/StringName/number/comment each
 get their real color, brackets are escaped, and a mixed sample isn't one flat color (the regression
 this fixes). Full suite (675) green; parse clean; EXE rebuilt.
+
+## 2026-07-04 — Rider-parity hardening for Enter/Tab/Dot dispatch + real `tests/e2e/` suite
+
+User reported flaws in how autocomplete/code-recommendation interacts with Enter, Tab, Dot, and
+as-you-type sugar, and asked for Rider-IDE parity plus tests covering cross-feature interaction.
+Investigation (3 parallel Explore agents + direct reads) confirmed the entire dispatch lives in
+`ui/code_editor_view.gd` as two hard-coded chains: `_gui_input()` (raw Enter/Tab/Dot) and
+`_apply_typing_fixes()` (ordered as-you-type sugar), and found real gaps:
+
+**Chain-B popup-cancel asymmetry (fixed).** The Enter-only sugar family (`_try_dict_key_scaffold`
+→ `_scaffold_first_entry`/`_scaffold_continuation_entry`, `_try_expand_trait`, `_try_expand_strenum`,
+`_try_add_return_type`, `_try_expand_var_value`) never called `cancel_code_completion()` before
+mutating, unlike their Chain-A siblings (`_try_commit_postfix`/`_try_commit_override`), which always
+do. Added `cancel_code_completion()` to each, right after its early-return guards. (One line each,
+placed *inside* every function rather than wrapped once around the `or`-chain — a wrapper would
+have cancelled the *new* popup `_scaffold_first_entry`/`_scaffold_continuation_entry` deliberately
+re-request at the end of a successful scaffold.)
+
+**Tab-parity (the main feature ask).** `_gui_input`'s Enter-only sugar chain (line ~261) now also
+matches `KEY_TAB`, mirroring Chain A's existing `KEY_ENTER || KEY_KP_ENTER || KEY_TAB`. Tab now
+commits dict-key-scaffold/trait/strenum/force-return-type/var-value-sugar exactly like Enter,
+matching Rider's "Tab confirms the live template" behavior. Chain A is still checked first (plain
+`elif` ladder), so a selected postfix/override completion still wins over a Chain-B sugar on the
+same keystroke — no new logic needed for that ordering guarantee.
+
+**Var-value-sugar dedup.** `_expand_var_value()` (space-trigger) and `_try_expand_var_value()`
+(Enter/Tab-trigger) each re-implemented the same enabled-check + string/comment-guard + rewrite
+call. Extracted `_resolve_var_value_rewrite(line_text)`; both entry points keep their own
+trigger-shape guard and mutation strategy, delegating just the shared resolution.
+
+**Auto-type → diagnostics re-validation gap (fixed).** `AutoTypeController.on_line_left` defers its
+rewrite via `call_deferred` (view-lifetime safety, confirmed via the 2026-06-20 entry above — NOT a
+sequencing choice), while `editor_shell.gd`'s `_on_view_line_left → _validate_doc` (connected to the
+same `line_left` signal) runs synchronously. A stale comment claimed validation ran "AFTER
+auto-type"; reading `apply_explicit_type` showed it suppresses `text_edited` entirely for this
+rewrite, so nothing ever re-armed validation against the auto-typed text. Added a narrow
+`AutoTypeController.rewrite_applied(doc)` signal, emitted only when a real change lands; shell
+connects it to a new `_on_auto_type_rewrite_applied` → `_validate_doc(doc)`. Comment corrected to
+describe the real ordering.
+
+**New `tests/e2e/` directory** (previously reserved-but-empty per `CLAUDE.md`) — three focused
+suites driving the REAL dispatcher instead of calling internal `_try_*` helpers directly:
+- `gui_input_dispatch_test.gd` (12 tests): postfix/override commit via real `_gui_input(InputEventKey)`
+  for both Enter and Tab, the dot accept-and-continue regression guard, var-value/dict-scaffold/
+  force-return-type/strenum-expand via the real dispatcher (Tab-parity proven end-to-end), and two
+  tests pinning the real, empirically-verified invariant that Chain B must NOT fire while an ordinary
+  completion is auto-selected (`idx >= 0`) — Godot's `update_code_completion_options(true)` was
+  probed headlessly and found to always either auto-select index 0 for a matching option or filter
+  the list to empty; there is no reachable "popup open, nothing selected" state via the public API,
+  so the tests target the real reachable invariant instead of a state that turned out to be
+  unconstructible.
+- `typing_fixes_chain_order_test.gd` (5 tests): real `_apply_typing_fixes()` ordering — bare `v` wins
+  over vector-abbrev on an empty line, `v2` after `=` expands vector-abbrev not new-line-sugar, the
+  stringname-const double-space expansion wins over the double-space-collapse fallback (and correctly
+  falls back to collapse when the file has no `class_name`), plain double-space collapses.
+- `auto_type_line_left_ordering_test.gd` (3 tests): mirrors editor_shell's exact `line_left` wiring
+  order and proves the new `rewrite_applied` signal/fix.
+
+**Gotchas hit while writing the e2e suite (now in CLAUDE.md):** `CodeEdit.caret_changed` (and so
+`CodeEditorView.line_left`) does not fire synchronously from a scripted `set_caret_line` — confirmed
+via a headless probe script to land on the *next* `process_frame`, not immediately and not within
+the same synchronous call. And: a suite overriding `before_test()` without calling
+`super.before_test()` silently skips `settings_test_case`'s `Settings.use_config_for_test(...)`
+isolation — cost real debugging time (a test read `AUTO_TYPE_BY_VALUE` as disabled because it was
+reading the live project config, not the isolated temp one).
+
+Full suite (695) green; parse clean; EXE rebuilt.

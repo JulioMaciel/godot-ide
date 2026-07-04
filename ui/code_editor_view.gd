@@ -258,7 +258,7 @@ func _gui_input(event: InputEvent) -> void:
 		accept_event()
 	elif (key.keycode == KEY_ENTER or key.keycode == KEY_KP_ENTER or key.keycode == KEY_TAB) and (_try_commit_postfix() or _try_commit_override()):
 		accept_event()
-	elif (key.keycode == KEY_ENTER or key.keycode == KEY_KP_ENTER) and get_code_completion_selected_index() < 0 and (_try_dict_key_scaffold() or _try_expand_trait() or _try_expand_strenum() or _try_add_return_type() or _try_expand_var_value()):
+	elif (key.keycode == KEY_ENTER or key.keycode == KEY_KP_ENTER or key.keycode == KEY_TAB) and get_code_completion_selected_index() < 0 and (_try_dict_key_scaffold() or _try_expand_trait() or _try_expand_strenum() or _try_add_return_type() or _try_expand_var_value()):
 		accept_event()
 
 ## Forces a completion popup even with an empty word. CodeEdit needs the char
@@ -331,6 +331,7 @@ func _try_expand_strenum() -> bool:
 	var line_text := get_line(line)
 	if not StringEnumExpander.is_declaration(line_text):
 		return false
+	cancel_code_completion()
 	var anchor := ScrollAnchor.new(self)  # keep the first visible line fixed across the line removal
 	_suppress_text_signal = true
 	# Delete the whole sugar line (incl. its trailing newline when not the last line) — the strenum's
@@ -362,6 +363,7 @@ func _try_expand_trait() -> bool:
 	var trait_name := TraitMirror.import_partial(line_text)
 	if trait_name.is_empty() or not _trait_known(trait_name):
 		return false
+	cancel_code_completion()
 	trait_expand_requested.emit(self, trait_name)
 	return true
 
@@ -631,16 +633,12 @@ func _try_vector_token(line: int, token_end: int, abbr: String, full: String, ke
 ## StringName/Vector). Declaration-only; the helper bails on anything it doesn't recognise. Gated by
 ## `editor/var_value_sugar`. (The Enter trigger is `_try_expand_var_value` in `_gui_input`.)
 func _expand_var_value() -> bool:
-	if not _var_value_enabled():
-		return false
 	var line := get_caret_line()
 	var column := get_caret_column()
 	var line_text := get_line(line)
 	if column != line_text.length() or column < 1 or line_text.substr(column - 1, 1) != " ":
 		return false  # trigger is a trailing space at the end of the line
-	if _in_string_or_comment(line_text, column):
-		return false
-	var result := VarValueSugar.rewrite(line_text)
+	var result := _resolve_var_value_rewrite(line_text)
 	if result.is_empty():
 		return false
 	var new_line: String = result.line
@@ -658,20 +656,17 @@ func _expand_var_value() -> bool:
 ## and then drops to a fresh indented line — "complete and move on". Returns true (consumes Enter) when
 ## an expansion happened. Reported as an edit so the tab/auto-save/lint react.
 func _try_expand_var_value() -> bool:
-	if not _var_value_enabled():
-		return false
 	var line := get_caret_line()
 	var line_text := get_line(line)
 	if get_caret_column() != line_text.length():
 		return false  # only when the caret sits at the end of the shorthand
-	if _in_string_or_comment(line_text, line_text.length()):
-		return false
-	var result := VarValueSugar.rewrite(line_text)
+	var result := _resolve_var_value_rewrite(line_text)
 	if result.is_empty():
 		return false
 	var new_line: String = result.line
 	var indent := new_line.substr(0, new_line.length() - new_line.strip_edges(true, false).length())
 	var anchor := ScrollAnchor.new(self)  # keep the first visible line fixed across the added line
+	cancel_code_completion()
 	_suppress_text_signal = true
 	remove_text(line, 0, line, line_text.length())
 	set_caret_line(line)
@@ -688,6 +683,17 @@ func _try_expand_var_value() -> bool:
 func _var_value_enabled() -> bool:
 	return Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.VAR_VALUE_SUGAR, true)
 
+## Shared VarValueSugar resolution for both entry points — the space-trigger (_expand_var_value,
+## in _apply_typing_fixes) and the Enter/Tab-trigger (_try_expand_var_value, in the Enter/Tab sugar
+## chain). Centralizes the enabled-toggle check, the in-string/comment guard, and the rewrite call so
+## the two triggers can't drift out of sync; each caller keeps its own trigger-shape guard and mutation.
+func _resolve_var_value_rewrite(line_text: String) -> Dictionary:
+	if not _var_value_enabled():
+		return {}
+	if _in_string_or_comment(line_text, line_text.length()):
+		return {}
+	return VarValueSugar.rewrite(line_text)
+
 ## Enter on a `func ...():` header that lacks a return type forces `-> void` in, then drops to an
 ## indented body line ("complete and move on"). Returns true (consumes Enter) when it fired. The `f`
 ## sugar already emits `-> void`, so this only fires on a hand-typed header. Gated by
@@ -703,6 +709,7 @@ func _try_add_return_type() -> bool:
 		return false
 	if not ReturnTypeSugar.needs_void(line_text):
 		return false
+	cancel_code_completion()
 	var new_line := ReturnTypeSugar.with_void(line_text)
 	var indent := new_line.substr(0, new_line.length() - new_line.strip_edges(true, false).length())
 	var anchor := ScrollAnchor.new(self)  # keep the first visible line fixed across the added body line
@@ -776,6 +783,7 @@ func _scaffold_first_entry(line: int, decl_text: String) -> bool:
 	var prefix := DictKeyFill.key_prefix(key_type)
 	if prefix.is_empty() or _enum_key_provider.call(text, key_type).is_empty():
 		return false
+	cancel_code_completion()
 	var base_indent := _leading_ws(decl_text)
 	var indent := base_indent + "\t"
 	_suppress_text_signal = true
@@ -794,6 +802,7 @@ func _scaffold_continuation_entry(line: int, line_text: String, decl_text: Strin
 	var prefix := DictKeyFill.key_prefix(key_type)
 	if prefix.is_empty() or _enum_key_provider.call(text, key_type).is_empty():
 		return false
+	cancel_code_completion()
 	var indent := _leading_ws(line_text)
 	var comma := "" if line_text.strip_edges().ends_with(",") else ","
 	_suppress_text_signal = true
