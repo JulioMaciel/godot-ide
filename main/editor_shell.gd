@@ -222,7 +222,8 @@ func _notification(what: int) -> void:
 
 func _apply_theme() -> void:
 	var font_size := Settings.get_int(SettingsKeys.SECTION_EDITOR, SettingsKeys.FONT_SIZE, DEFAULT_FONT_SIZE)
-	theme = ThemeProvider.build_theme(font_size)
+	var ligatures_enabled := Settings.get_bool(SettingsKeys.SECTION_EDITOR, SettingsKeys.CONTEXTUAL_LIGATURES, true)
+	theme = ThemeProvider.build_theme(font_size, ligatures_enabled)
 
 func _build_ui() -> void:
 	var background := ColorRect.new()
@@ -2126,7 +2127,7 @@ func _jump_to_history(go_back: bool) -> void:
 func _on_setting_changed(section: StringName, key: StringName) -> void:
 	if section == SettingsKeys.SECTION_DEBUG and key == SettingsKeys.LOG_ENABLED:
 		DebugLog.set_enabled(Settings.get_bool(SettingsKeys.SECTION_DEBUG, SettingsKeys.LOG_ENABLED, true))
-	elif section == SettingsKeys.SECTION_EDITOR and key == SettingsKeys.FONT_SIZE:
+	elif section == SettingsKeys.SECTION_EDITOR and (key == SettingsKeys.FONT_SIZE or key == SettingsKeys.CONTEXTUAL_LIGATURES):
 		_apply_theme()
 	elif section == SettingsKeys.SECTION_EDITOR and key == SettingsKeys.TAB_SIZE:
 		var new_tab_size := _tab_size()

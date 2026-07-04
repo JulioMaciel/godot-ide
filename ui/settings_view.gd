@@ -66,6 +66,7 @@ func _build() -> void:
 	_add_toggle(vbox, "Double-Ctrl toggles comment", SettingsKeys.SECTION_EDITOR, SettingsKeys.DOUBLE_CTRL_COMMENT, true)
 	_add_toggle(vbox, "Traits (#t import + sync)", SettingsKeys.SECTION_EDITOR, SettingsKeys.TRAITS_ENABLED, true)
 	_add_number(vbox, "Font size", SettingsKeys.SECTION_EDITOR, SettingsKeys.FONT_SIZE, 15, 8, 40)
+	_add_toggle(vbox, "Contextual ligatures (code font)", SettingsKeys.SECTION_EDITOR, SettingsKeys.CONTEXTUAL_LIGATURES, true)
 	_add_number(vbox, "Tab size", SettingsKeys.SECTION_EDITOR, SettingsKeys.TAB_SIZE, 4, 1, 8)
 
 	_add_header(vbox, "Diagnostics")

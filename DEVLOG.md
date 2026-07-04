@@ -17,6 +17,39 @@ when in doubt, `CLAUDE.md` reflects the current standing decision.
 
 ---
 
+## 2026-07-04 — Contextual ligatures for the code font
+
+**Why.** User asked for Godot's own "contextual ligatures" script-editor feature (`->`, `!=`, `>=`
+rendered as joined glyphs), toggleable in Settings. Found the app had **no monospace font at all**
+— `ThemeProvider.build_theme()` only set `default_font_size`; `CodeEditorView` had zero font
+overrides and just inherited the engine's built-in default UI font. Ligatures are OpenType glyph
+substitutions (`calt`/`liga` tags) baked into a specific font's tables — toggling those tags on a
+font that has no ligature glyphs is a no-op. Godot's own editor gets this from its bundled code
+font, JetBrains Mono (confirmed via `docs/classes/EditorSettings.xml:926-929`), so bundled the same
+font here rather than reach for a `SystemFont` + whatever happens to be installed.
+
+**What.** `theme/fonts/JetBrainsMono-Regular.ttf` (SIL OFL 1.1, `theme/fonts/NOTICE.md`) copied in
+from a local Rider JBR install (Godot itself ships the same font — no network fetch needed).
+`ThemeProvider.build_theme(font_size, ligatures_enabled)` now also builds a `FontVariation` wrapping
+that font, with `opentype_features` set explicitly both ways (`{"calt":1,"liga":1}` on, `{"calt":0,
+"liga":0}` off — explicit off, not just an absent override, since HarfBuzz shapes `calt`/`liga` on
+by default) and applies it via `theme.set_font(&"font", &"CodeEdit", ...)` — a **theme-type**
+override, so every `CodeEditorView` (they all extend `CodeEdit`) picks it up automatically with zero
+changes to `ui/code_editor_view.gd`. New setting `SettingsKeys.CONTEXTUAL_LIGATURES` (default on),
+row added to `SettingsView` next to "Font size"; `editor_shell.gd`'s `_apply_theme()`/
+`_on_setting_changed` wired the same way `FONT_SIZE` already was (full theme rebuild on change).
+
+New suite `tests/unit/theme_provider_test.gd` (first for `theme_provider.gd`) asserts the built
+`Theme`'s `CodeEdit` font override is a `FontVariation` with `calt`/`liga` at 1 or 0 per the flag,
+and that font size still applies. Tried to also headlessly screenshot the rendered glyphs for a
+visual check — `--headless` uses the dummy rendering driver, so `get_viewport().get_texture()`
+returns null and the attempt errors out before it can call `quit()`, hanging the process (same
+"script error mid-`_ready` never reaches quit" trap as the parse-check gotcha, just from a runtime
+error instead of a parse one). Killed it, cleaned up the scratch scene/script, and left visual
+confirmation to running the built app.
+
+Full suite (699) green; parse clean; EXE rebuilt.
+
 ## 2026-07-04 — Auto-type assist flips from explicit type to `:=` inference
 
 **Why.** `AutoTypeController` (on line-leave) and `VarValueSugar` (the `var n 9` shorthand) both

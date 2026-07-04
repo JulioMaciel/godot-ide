@@ -16,6 +16,7 @@ const LOG_ENABLED := &"log_enabled"
 
 # Editor keys
 const FONT_SIZE := &"font_size"
+const CONTEXTUAL_LIGATURES := &"contextual_ligatures"  # calt/liga OpenType features on the code font
 const TAB_SIZE := &"tab_size"
 const AUTOCOMPLETE_ENABLED := &"autocomplete_enabled"
 const LAST_PROJECT_DIR := &"last_project_dir"
